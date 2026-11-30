@@ -51,7 +51,7 @@ class AppWindow(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("Auto Video Editor AI - Gemini Pro & Whisper")
+        self.title("Auto Video Editor AI - Made by Hoàng Ngọc Minh - For work : 0976955803")
         self.geometry("1100x820")
         self.minsize(980, 740)
         icon_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "app_icon.ico")
