@@ -1,0 +1,12 @@
+# Local user config & API keys (KHÔNG đẩy lên Git)
+config.json
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Backups & temp render folders
+*.backup*.py
+_temp_work/
+output/
