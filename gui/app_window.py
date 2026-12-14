@@ -80,54 +80,80 @@ class AppWindow(ctk.CTk):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
-        # ------------------- 1. HEADER -------------------
+        # ------------------- 1. HEADER + MODE SWITCHER -------------------
         header_frame = ctk.CTkFrame(self, corner_radius=0, fg_color="#181a20")
         header_frame.grid(row=0, column=0, sticky="ew", padx=0, pady=0)
         header_frame.grid_columnconfigure(0, weight=1)
 
+        title_box = ctk.CTkFrame(header_frame, fg_color="transparent")
+        title_box.grid(row=0, column=0, sticky="w", padx=24, pady=(12, 12))
+
         header_title = ctk.CTkLabel(
-            header_frame,
+            title_box,
             text="✨ AUTO VIDEO EDITOR AI",
             font=ctk.CTkFont(size=22, weight="bold"),
             text_color="#00e676"
         )
-        header_title.grid(row=0, column=0, sticky="w", padx=24, pady=(14, 2))
+        header_title.grid(row=0, column=0, sticky="w")
 
         header_sub = ctk.CTkLabel(
-            header_frame,
-            text="Tech Review Studio Toàn Màn Hình 9:16 • Viral Hook 2 tầng • Thẻ kính Glass Card + Icon • Phụ đề Vàng + SFX",
+            title_box,
+            text="Edit Video AI theo kịch bản • Tạo Video Quảng Cáo Affiliate từ ảnh • Giọng TikTok Trending",
             font=ctk.CTkFont(size=12),
             text_color="#94a3b8"
         )
-        header_sub.grid(row=1, column=0, sticky="w", padx=24, pady=(0, 14))
+        header_sub.grid(row=1, column=0, sticky="w", pady=(2, 0))
 
-        # ------------------- 2. MAIN CONTENT (Split: Left Config, Right Drop & Log) -------------------
+        self.active_mode = "🎬 Edit Video"
+        self.mode_switch = ctk.CTkSegmentedButton(
+            header_frame,
+            values=["🎬 Edit Video", "✨ Tạo Video AI", "🤖 Cài Đặt Gemini"],
+            command=self._on_mode_change,
+            font=ctk.CTkFont(size=13, weight="bold"),
+            height=38,
+            fg_color="#111317",
+            selected_color="#10b981",
+            selected_hover_color="#059669",
+            unselected_color="#282f3d",
+            unselected_hover_color="#334155"
+        )
+        self.mode_switch.set("🎬 Edit Video")
+        self.mode_switch.grid(row=0, column=1, sticky="e", padx=24, pady=12)
+
+        # ------------------- 2. MAIN CONTENT (Split: Left Workspace, Right Action & Log) -------------------
         main_frame = ctk.CTkFrame(self, fg_color="transparent")
         main_frame.grid(row=1, column=0, sticky="nsew", padx=16, pady=12)
         main_frame.grid_columnconfigure(0, weight=6)
         main_frame.grid_columnconfigure(1, weight=5)
         main_frame.grid_rowconfigure(0, weight=1)
 
-        # LEFT COLUMN: Drop Zone & Presets
+        # LEFT COLUMN: Mode Workspace Container
         left_col = ctk.CTkScrollableFrame(main_frame, fg_color="#1e222b", corner_radius=12)
         left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=0)
         left_col.grid_columnconfigure(0, weight=1)
 
-        # Drop Zone Card
-        self.drop_frame = ctk.CTkFrame(left_col, fg_color="#282f3d", corner_radius=10, border_width=2, border_color="#3b82f6")
-        self.drop_frame.grid(row=0, column=0, sticky="ew", padx=12, pady=12)
+        # =====================================================================
+        # WORKSPACE 1: 🎬 EDIT VIDEO
+        # =====================================================================
+        self.edit_mode_frame = ctk.CTkFrame(left_col, fg_color="transparent")
+        self.edit_mode_frame.grid(row=0, column=0, sticky="ew")
+        self.edit_mode_frame.grid_columnconfigure(0, weight=1)
+
+        # Drop Zone Card (Videos)
+        self.drop_frame = ctk.CTkFrame(self.edit_mode_frame, fg_color="#282f3d", corner_radius=10, border_width=2, border_color="#3b82f6")
+        self.drop_frame.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 8))
         self.drop_frame.grid_columnconfigure(0, weight=1)
 
         self.drop_label = ctk.CTkLabel(
             self.drop_frame,
-            text="📥 KÉO THẢ FOLDER, VIDEO HOẶC ẢNH SẢN PHẨM VÀO ĐÂY\n(Video: .mp4, .mov, .mkv • Ảnh AI Affiliate: .jpg, .png, .webp)",
+            text="📥 KÉO THẢ FOLDER HOẶC VIDEO VÀO ĐÂY\n(Hỗ trợ: .mp4, .mov, .mkv, .avi, .webm)",
             font=ctk.CTkFont(size=15, weight="bold"),
             text_color="#e2e8f0"
         )
-        self.drop_label.grid(row=0, column=0, padx=16, pady=(20, 10))
+        self.drop_label.grid(row=0, column=0, padx=16, pady=(18, 10))
 
         btn_row = ctk.CTkFrame(self.drop_frame, fg_color="transparent")
-        btn_row.grid(row=1, column=0, pady=(0, 18))
+        btn_row.grid(row=1, column=0, pady=(0, 16))
 
         btn_folder = ctk.CTkButton(
             btn_row,
@@ -135,7 +161,7 @@ class AppWindow(ctk.CTk):
             command=self._select_folder,
             fg_color="#2563eb",
             hover_color="#1d4ed8",
-            width=170,
+            width=175,
             height=34
         )
         btn_folder.pack(side="left", padx=6)
@@ -153,39 +179,22 @@ class AppWindow(ctk.CTk):
 
         # Detected Videos Info
         self.info_video_label = ctk.CTkLabel(
-            left_col,
+            self.edit_mode_frame,
             text="Chưa chọn video nào.",
             font=ctk.CTkFont(size=13),
             text_color="#94a3b8",
             anchor="w",
             justify="left"
         )
-        self.info_video_label.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
+        self.info_video_label.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 8))
 
-        # Output Folder Picker
-        out_frame = ctk.CTkFrame(left_col, fg_color="#282f3d", corner_radius=8)
-        out_frame.grid(row=2, column=0, sticky="ew", padx=12, pady=6)
-        out_frame.grid_columnconfigure(1, weight=1)
+        # TABVIEW FOR EDIT VIDEO OPTIONS (CHỈ 3 TAB GỌN ĐẸP)
+        self.tabview = ctk.CTkTabview(self.edit_mode_frame, fg_color="#282f3d", segmented_button_fg_color="#1e222b")
+        self.tabview.grid(row=2, column=0, sticky="ew", padx=12, pady=(4, 8))
 
-        out_label = ctk.CTkLabel(out_frame, text="Nơi lưu video:", font=ctk.CTkFont(weight="bold"))
-        out_label.grid(row=0, column=0, padx=10, pady=8)
-
-        self.out_entry = ctk.CTkEntry(out_frame, font=("Segoe UI", 13), placeholder_text="Mặc định: Tự tạo folder 'output' trong thư mục video")
-        self.out_entry.grid(row=0, column=1, sticky="ew", padx=6, pady=8)
-        _setup_entry_context_menu(self.out_entry)
-
-        btn_browse_out = ctk.CTkButton(out_frame, text="Duyệt...", width=80, command=self._select_output_dir)
-        btn_browse_out.grid(row=0, column=2, padx=10, pady=8)
-
-        # TABVIEW FOR PRESET OPTIONS
-        self.tabview = ctk.CTkTabview(left_col, fg_color="#282f3d", segmented_button_fg_color="#1e222b")
-        self.tabview.grid(row=3, column=0, sticky="ew", padx=12, pady=12)
-
-        tab_format = self.tabview.add("🎨 Phong Cách & Studio")
+        tab_format = self.tabview.add("🎨 Phong Cách & Kịch Bản")
         tab_cuts = self.tabview.add("✂ Cắt Gọt AI")
         tab_sub = self.tabview.add("💬 Phụ Đề & Âm Thanh")
-        tab_gemini = self.tabview.add("🤖 Gemini Pro")
-        tab_ai_video = self.tabview.add("✨ Tạo Video AI")
 
         # --- Tab 1: Style, Studio Header & Quality ---
         tab_format.grid_columnconfigure(1, weight=1)
@@ -430,92 +439,26 @@ class AppWindow(ctk.CTk):
             self.sw_bgm.select()
         self.sw_bgm.grid(row=4, column=0, columnspan=2, sticky="w", padx=10, pady=6)
 
-        # --- Tab 4: Gemini Pro AI Account ---
-        tab_gemini.grid_columnconfigure(1, weight=1)
-        gemini_intro = ctk.CTkLabel(
-            tab_gemini,
-            text="✨ Đồng bộ trực tiếp với Antigravity IDE (Dùng tài khoản đang đăng nhập, không cần nhập API Key):\n"
-                 "• Gemini 3.8 Flash: Siêu nhanh, xử lý tức thì (Còn 97% Quota)\n"
-                 "• Gemini 4 Argon: Đỉnh cao phân tích kịch bản & SEO (Còn 51% Quota)\n"
-                 "(Nếu muốn dùng API Key cá nhân riêng từ Google AI Studio, bạn có thể dán vào ô bên dưới).",
-            wraplength=480,
-            justify="left",
-            text_color="#38bdf8"
-        )
-        gemini_intro.grid(row=0, column=0, columnspan=2, sticky="w", padx=10, pady=(6, 10))
+        # =====================================================================
+        # WORKSPACE 2: ✨ TẠO VIDEO AI (AFFILIATE TIKTOK)
+        # =====================================================================
+        self.ai_mode_frame = ctk.CTkFrame(left_col, fg_color="transparent")
+        self.ai_mode_frame.grid_columnconfigure(0, weight=1)
 
-        ctk.CTkLabel(tab_gemini, text="Mô hình AI:").grid(row=1, column=0, sticky="w", padx=10, pady=6)
-        valid_models = [
-            "Gemini 3.5 Flash-Lite (Google API Key - Khuyên dùng)",
-            "Gemini 3.8 Flash (Google API Key)",
-            "Gemini 4 Argon (Google API Key)",
-            "Gemini 3.8 Flash (Antigravity Linked)",
-            "Gemini 4 Argon (Antigravity Linked)"
-        ]
-        self.combo_gemini_model = ctk.CTkComboBox(
-            tab_gemini,
-            values=valid_models
-        )
-        saved_model = self.settings.get("gemini_model", "Gemini 3.5 Flash-Lite (Google API Key - Khuyên dùng)")
-        # Backwards compatibility check
-        matched = [v for v in valid_models if v == saved_model]
-        if matched:
-            default_model = matched[0]
-        elif "Antigravity" in saved_model:
-            default_model = "Gemini 3.8 Flash (Antigravity Linked)"
-        elif "3.8" in saved_model:
-            default_model = "Gemini 3.8 Flash (Google API Key)"
-        else:
-            default_model = "Gemini 3.5 Flash-Lite (Google API Key - Khuyên dùng)"
-        self.combo_gemini_model.set(default_model)
-        self.combo_gemini_model.grid(row=1, column=1, sticky="ew", padx=10, pady=6)
+        # Dedicated Image Drop Zone Card
+        ai_drop_card = ctk.CTkFrame(self.ai_mode_frame, fg_color="#282f3d", corner_radius=10, border_width=2, border_color="#ec4899")
+        ai_drop_card.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 8))
+        ai_drop_card.grid_columnconfigure(0, weight=1)
 
-        ctk.CTkLabel(tab_gemini, text="Gemini API Key:").grid(row=2, column=0, sticky="w", padx=10, pady=6)
-        self.entry_gemini_key = ctk.CTkEntry(tab_gemini, font=("Segoe UI", 13), show="•", placeholder_text="Dán API Key từ Google AI Studio vào đây")
-        if self.settings.get("gemini_api_key"):
-            self.entry_gemini_key.insert(0, self.settings.get("gemini_api_key"))
-        self.entry_gemini_key.grid(row=2, column=1, sticky="ew", padx=10, pady=6)
-        _setup_entry_context_menu(self.entry_gemini_key)
+        ctk.CTkLabel(
+            ai_drop_card,
+            text="🖼️ KÉO THẢ ẢNH SẢN PHẨM VÀO ĐÂY\n(Hỗ trợ: .jpg, .png, .webp — AI tự dựng video quảng cáo Affiliate 9:16)",
+            font=ctk.CTkFont(size=14, weight="bold"),
+            text_color="#f9a8d4"
+        ).grid(row=0, column=0, padx=16, pady=(16, 10))
 
-        gemini_btn_row = ctk.CTkFrame(tab_gemini, fg_color="transparent")
-        gemini_btn_row.grid(row=3, column=0, columnspan=2, pady=12)
-
-        btn_test_gemini = ctk.CTkButton(
-            gemini_btn_row,
-            text="⚡ Kiểm tra kết nối AI",
-            command=self._test_gemini_connection,
-            fg_color="#0284c7",
-            hover_color="#0369a1",
-            width=160
-        )
-        btn_test_gemini.pack(side="left", padx=6)
-
-        btn_get_key = ctk.CTkButton(
-            gemini_btn_row,
-            text="🔑 Lấy Key Google AI Studio",
-            command=lambda: webbrowser.open("https://aistudio.google.com/app/apikey"),
-            fg_color="#334155",
-            hover_color="#1e293b",
-            width=180
-        )
-        btn_get_key.pack(side="left", padx=6)
-
-        # --- Tab 5: Tạo Video AI Quảng Cáo Affiliate TikTok ---
-        tab_ai_video.grid_columnconfigure(1, weight=1)
-
-        ai_intro = ctk.CTkLabel(
-            tab_ai_video,
-            text="🔥 Ném ảnh sản phẩm + nhập lời thoại/kịch bản → AI tự động lồng giọng đọc, dựng hiệu ứng chủ đề AI, phụ đề Highlight, Price Pop & nút Giỏ Hàng Affiliate TikTok!",
-            wraplength=500,
-            justify="left",
-            text_color="#f472b6",
-            font=ctk.CTkFont(size=12, weight="bold")
-        )
-        ai_intro.grid(row=0, column=0, columnspan=2, sticky="w", padx=10, pady=(6, 8))
-
-        # Product Images Row
-        img_btn_row = ctk.CTkFrame(tab_ai_video, fg_color="transparent")
-        img_btn_row.grid(row=1, column=0, columnspan=2, sticky="ew", padx=10, pady=4)
+        img_btn_row = ctk.CTkFrame(ai_drop_card, fg_color="transparent")
+        img_btn_row.grid(row=1, column=0, pady=(0, 14))
 
         ctk.CTkButton(
             img_btn_row,
@@ -524,8 +467,8 @@ class AppWindow(ctk.CTk):
             fg_color="#ec4899",
             hover_color="#db2777",
             width=165,
-            height=32
-        ).pack(side="left", padx=(0, 6))
+            height=34
+        ).pack(side="left", padx=5)
 
         ctk.CTkButton(
             img_btn_row,
@@ -534,8 +477,8 @@ class AppWindow(ctk.CTk):
             fg_color="#7c3aed",
             hover_color="#6d28d9",
             width=145,
-            height=32
-        ).pack(side="left", padx=6)
+            height=34
+        ).pack(side="left", padx=5)
 
         ctk.CTkButton(
             img_btn_row,
@@ -543,34 +486,39 @@ class AppWindow(ctk.CTk):
             command=self._clear_ai_images,
             fg_color="#475569",
             hover_color="#334155",
-            width=90,
-            height=32
-        ).pack(side="left", padx=6)
+            width=95,
+            height=34
+        ).pack(side="left", padx=5)
 
         self.lbl_ai_images = ctk.CTkLabel(
-            tab_ai_video,
+            self.ai_mode_frame,
             text="Chưa chọn ảnh sản phẩm nào (bạn có thể kéo thả trực tiếp ảnh vào cửa sổ app).",
             font=ctk.CTkFont(size=12),
             text_color="#94a3b8",
             anchor="w",
             justify="left",
-            wraplength=500
+            wraplength=520
         )
-        self.lbl_ai_images.grid(row=2, column=0, columnspan=2, sticky="ew", padx=10, pady=(2, 8))
+        self.lbl_ai_images.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 8))
+
+        # AI Config Card
+        tab_ai_video = ctk.CTkFrame(self.ai_mode_frame, fg_color="#282f3d", corner_radius=10)
+        tab_ai_video.grid(row=2, column=0, sticky="ew", padx=12, pady=(2, 8))
+        tab_ai_video.grid_columnconfigure(1, weight=1)
 
         # Product Name & Price
-        ctk.CTkLabel(tab_ai_video, text="Tên sản phẩm:", font=ctk.CTkFont(weight="bold")).grid(row=3, column=0, sticky="w", padx=10, pady=5)
+        ctk.CTkLabel(tab_ai_video, text="Tên sản phẩm:", font=ctk.CTkFont(weight="bold")).grid(row=0, column=0, sticky="w", padx=10, pady=(12, 5))
         self.entry_ai_product = ctk.CTkEntry(
             tab_ai_video,
             font=("Segoe UI", 13),
-            placeholder_text="VD: Tai Nghe AI Dịch Thuật M10, Máy Cạo Râu Mini..."
+            placeholder_text="VD: Củ Sạc Nhanh 30W Belkin, Tai Nghe AI M10..."
         )
         if self.settings.get("ai_product_name"):
             self.entry_ai_product.insert(0, str(self.settings.get("ai_product_name")))
-        self.entry_ai_product.grid(row=3, column=1, sticky="ew", padx=10, pady=5)
+        self.entry_ai_product.grid(row=0, column=1, sticky="ew", padx=10, pady=(12, 5))
         _setup_entry_context_menu(self.entry_ai_product)
 
-        ctk.CTkLabel(tab_ai_video, text="Giá / Deal Sốc:").grid(row=4, column=0, sticky="w", padx=10, pady=5)
+        ctk.CTkLabel(tab_ai_video, text="Giá / Deal Sốc:").grid(row=1, column=0, sticky="w", padx=10, pady=5)
         self.entry_ai_price = ctk.CTkEntry(
             tab_ai_video,
             font=("Segoe UI", 13),
@@ -578,11 +526,11 @@ class AppWindow(ctk.CTk):
         )
         if self.settings.get("ai_price_text"):
             self.entry_ai_price.insert(0, str(self.settings.get("ai_price_text")))
-        self.entry_ai_price.grid(row=4, column=1, sticky="ew", padx=10, pady=5)
+        self.entry_ai_price.grid(row=1, column=1, sticky="ew", padx=10, pady=5)
         _setup_entry_context_menu(self.entry_ai_price)
 
         # AI Theme
-        ctk.CTkLabel(tab_ai_video, text="Chủ đề AI:").grid(row=5, column=0, sticky="w", padx=10, pady=5)
+        ctk.CTkLabel(tab_ai_video, text="Chủ đề AI:").grid(row=2, column=0, sticky="w", padx=10, pady=5)
         ai_theme_values = [
             "Cyber AI Tech (Neon Xanh Tím - Công nghệ tương lai)",
             "Viral TikTok Affiliate (Đỏ Vàng Chốt Đơn Sốc)",
@@ -605,12 +553,12 @@ class AppWindow(ctk.CTk):
             self.combo_ai_theme.set(ai_theme_values[5])
         else:
             self.combo_ai_theme.set(ai_theme_values[0])
-        self.combo_ai_theme.grid(row=5, column=1, sticky="ew", padx=10, pady=5)
+        self.combo_ai_theme.grid(row=2, column=1, sticky="ew", padx=10, pady=5)
 
         # AI Voice & Rate/Preview
-        ctk.CTkLabel(tab_ai_video, text="Giọng đọc AI:").grid(row=6, column=0, sticky="w", padx=10, pady=5)
+        ctk.CTkLabel(tab_ai_video, text="Giọng đọc AI:").grid(row=3, column=0, sticky="w", padx=10, pady=5)
         voice_row = ctk.CTkFrame(tab_ai_video, fg_color="transparent")
-        voice_row.grid(row=6, column=1, sticky="ew", padx=10, pady=5)
+        voice_row.grid(row=3, column=1, sticky="ew", padx=10, pady=5)
         voice_row.grid_columnconfigure(0, weight=4)
         voice_row.grid_columnconfigure(1, weight=2)
         voice_row.grid_columnconfigure(2, weight=0)
@@ -667,7 +615,7 @@ class AppWindow(ctk.CTk):
 
         # Switches row (Voice Enable + BGM + SFX + FPS)
         ai_opt_row = ctk.CTkFrame(tab_ai_video, fg_color="transparent")
-        ai_opt_row.grid(row=7, column=0, columnspan=2, sticky="ew", padx=10, pady=4)
+        ai_opt_row.grid(row=4, column=0, columnspan=2, sticky="ew", padx=10, pady=6)
 
         self.sw_ai_voice = ctk.CTkSwitch(ai_opt_row, text="🎙️ Giọng AI đọc thoại")
         if self.settings.get("ai_voice_enabled", True):
@@ -693,7 +641,7 @@ class AppWindow(ctk.CTk):
 
         # Script header + Gemini Auto-Write button
         script_hdr = ctk.CTkFrame(tab_ai_video, fg_color="transparent")
-        script_hdr.grid(row=8, column=0, columnspan=2, sticky="ew", padx=10, pady=(6, 2))
+        script_hdr.grid(row=5, column=0, columnspan=2, sticky="ew", padx=10, pady=(6, 2))
         script_hdr.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
@@ -715,26 +663,93 @@ class AppWindow(ctk.CTk):
 
         self.txt_ai_script = ctk.CTkTextbox(
             tab_ai_video,
-            height=130,
+            height=150,
             fg_color="#111317",
             text_color="#f8fafc",
             font=("Segoe UI", 13)
         )
-        self.txt_ai_script.grid(row=9, column=0, columnspan=2, sticky="ew", padx=10, pady=(2, 8))
+        self.txt_ai_script.grid(row=6, column=0, columnspan=2, sticky="ew", padx=10, pady=(2, 12))
         _setup_entry_context_menu(self.txt_ai_script)
 
-        # Dedicated Generate AI Video Button
-        self.btn_gen_ai_video = ctk.CTkButton(
-            tab_ai_video,
-            text="🎬 TẠO VIDEO AI QUẢNG CÁO TIKTOK AFFILIATE",
-            command=self._start_ai_video_process,
-            font=ctk.CTkFont(size=15, weight="bold"),
-            fg_color="#ec4899",
-            hover_color="#db2777",
-            height=44,
-            corner_radius=8
+        # =====================================================================
+        # WORKSPACE 3: 🤖 CÀI ĐẶT GEMINI AI (DÙNG CHUNG CHO CẢ 2 CHẾ ĐỘ)
+        # =====================================================================
+        self.gemini_mode_frame = ctk.CTkFrame(left_col, fg_color="#282f3d", corner_radius=10)
+        self.gemini_mode_frame.grid_columnconfigure(1, weight=1)
+
+        gemini_intro = ctk.CTkLabel(
+            self.gemini_mode_frame,
+            text="🤖 Cấu hình Gemini AI (Dùng chung cho cả Edit Video & Tạo Video AI):\n"
+                 "• Dán API Key cá nhân từ Google AI Studio (miễn phí, hỗ trợ Gemini Vision xem ảnh video).\n"
+                 "• Hoặc chọn chế độ Antigravity Linked nếu đang bật Antigravity IDE.",
+            wraplength=500,
+            justify="left",
+            text_color="#38bdf8"
         )
-        self.btn_gen_ai_video.grid(row=10, column=0, columnspan=2, sticky="ew", padx=10, pady=(4, 10))
+        gemini_intro.grid(row=0, column=0, columnspan=2, sticky="w", padx=14, pady=(14, 10))
+
+        ctk.CTkLabel(self.gemini_mode_frame, text="Mô hình AI:").grid(row=1, column=0, sticky="w", padx=14, pady=8)
+        valid_models = [
+            "Gemini 3.5 Flash-Lite (Google API Key - Khuyên dùng)",
+            "Gemini 3.8 Flash (Google API Key)",
+            "Gemini 4 Argon (Google API Key)",
+            "Gemini 3.8 Flash (Antigravity Linked)",
+            "Gemini 4 Argon (Antigravity Linked)"
+        ]
+        self.combo_gemini_model = ctk.CTkComboBox(self.gemini_mode_frame, values=valid_models)
+        saved_model = self.settings.get("gemini_model", "Gemini 3.5 Flash-Lite (Google API Key - Khuyên dùng)")
+        matched = [v for v in valid_models if v == saved_model]
+        if matched:
+            default_model = matched[0]
+        elif "Antigravity" in saved_model:
+            default_model = "Gemini 3.8 Flash (Antigravity Linked)"
+        elif "3.8" in saved_model:
+            default_model = "Gemini 3.8 Flash (Google API Key)"
+        else:
+            default_model = "Gemini 3.5 Flash-Lite (Google API Key - Khuyên dùng)"
+        self.combo_gemini_model.set(default_model)
+        self.combo_gemini_model.grid(row=1, column=1, sticky="ew", padx=14, pady=8)
+
+        ctk.CTkLabel(self.gemini_mode_frame, text="Gemini API Key:").grid(row=2, column=0, sticky="w", padx=14, pady=8)
+        self.entry_gemini_key = ctk.CTkEntry(self.gemini_mode_frame, font=("Segoe UI", 13), show="•", placeholder_text="Dán API Key từ Google AI Studio vào đây")
+        if self.settings.get("gemini_api_key"):
+            self.entry_gemini_key.insert(0, self.settings.get("gemini_api_key"))
+        self.entry_gemini_key.grid(row=2, column=1, sticky="ew", padx=14, pady=8)
+        _setup_entry_context_menu(self.entry_gemini_key)
+
+        gemini_btn_row = ctk.CTkFrame(self.gemini_mode_frame, fg_color="transparent")
+        gemini_btn_row.grid(row=3, column=0, columnspan=2, pady=(12, 16))
+
+        ctk.CTkButton(
+            gemini_btn_row,
+            text="⚡ Kiểm tra & Lưu API Key",
+            command=self._test_gemini_connection,
+            fg_color="#0284c7",
+            hover_color="#0369a1",
+            width=180,
+            height=34
+        ).pack(side="left", padx=6)
+
+        ctk.CTkButton(
+            gemini_btn_row,
+            text="🔑 Lấy Key Google AI Studio",
+            command=lambda: webbrowser.open("https://aistudio.google.com/app/apikey"),
+            fg_color="#334155",
+            hover_color="#1e293b",
+            width=190,
+            height=34
+        ).pack(side="left", padx=6)
+
+        # Shared Output Folder Picker (hiển thị gọn bên dưới workspace Edit / Tạo Video AI)
+        self.out_frame = ctk.CTkFrame(left_col, fg_color="#282f3d", corner_radius=8)
+        self.out_frame.grid(row=1, column=0, sticky="ew", padx=12, pady=(4, 12))
+        self.out_frame.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(self.out_frame, text="Nơi lưu video:", font=ctk.CTkFont(weight="bold")).grid(row=0, column=0, padx=10, pady=8)
+        self.out_entry = ctk.CTkEntry(self.out_frame, font=("Segoe UI", 13), placeholder_text="Mặc định: Tự tạo folder 'output' trong thư mục nguồn")
+        self.out_entry.grid(row=0, column=1, sticky="ew", padx=6, pady=8)
+        _setup_entry_context_menu(self.out_entry)
+        ctk.CTkButton(self.out_frame, text="Duyệt...", width=80, command=self._select_output_dir).grid(row=0, column=2, padx=10, pady=8)
 
         # RIGHT COLUMN: Progress & Console Log
         right_col = ctk.CTkFrame(main_frame, fg_color="#1e222b", corner_radius=12)
@@ -802,6 +817,51 @@ class AppWindow(ctk.CTk):
 
         self._log("Hệ thống Auto Video Editor AI đã khởi động thành công.")
 
+    def _on_mode_change(self, mode):
+        self.active_mode = mode
+        self.edit_mode_frame.grid_forget()
+        self.ai_mode_frame.grid_forget()
+        self.gemini_mode_frame.grid_forget()
+
+        if mode == "✨ Tạo Video AI":
+            self.ai_mode_frame.grid(row=0, column=0, sticky="ew")
+            self.out_frame.grid(row=1, column=0, sticky="ew", padx=12, pady=(4, 12))
+            self.mode_switch.configure(selected_color="#ec4899", selected_hover_color="#db2777")
+        elif mode == "🤖 Cài Đặt Gemini":
+            self.gemini_mode_frame.grid(row=0, column=0, sticky="ew", padx=12, pady=12)
+            self.out_frame.grid_forget()
+            self.mode_switch.configure(selected_color="#0284c7", selected_hover_color="#0369a1")
+        else:
+            self.edit_mode_frame.grid(row=0, column=0, sticky="ew")
+            self.out_frame.grid(row=1, column=0, sticky="ew", padx=12, pady=(4, 12))
+            self.mode_switch.configure(selected_color="#10b981", selected_hover_color="#059669")
+
+        if not self.is_processing:
+            self._refresh_action_button()
+
+    def _refresh_action_button(self):
+        if self.active_mode == "✨ Tạo Video AI":
+            self.btn_start.configure(
+                state="normal",
+                text="🎬 TẠO VIDEO AI QUẢNG CÁO TIKTOK",
+                fg_color="#ec4899",
+                hover_color="#db2777"
+            )
+        elif self.active_mode == "🤖 Cài Đặt Gemini":
+            self.btn_start.configure(
+                state="normal",
+                text="⚡ KIỂM TRA & LƯU GEMINI AI",
+                fg_color="#0284c7",
+                hover_color="#0369a1"
+            )
+        else:
+            self.btn_start.configure(
+                state="normal",
+                text="🚀 BẮT ĐẦU TIẾN HÀNH EDIT",
+                fg_color="#10b981",
+                hover_color="#059669"
+            )
+
     def _init_drag_drop(self):
         if WINDND_AVAILABLE:
             try:
@@ -845,11 +905,12 @@ class AppWindow(ctk.CTk):
                     elif ext in image_exts:
                         valid_images.append(p)
 
-            # Route to AI Affiliate tab if user dropped images (or is on AI tab with image folder)
-            on_ai_tab = (self.tabview.get() == "✨ Tạo Video AI")
-            if valid_images and (not valid_videos or on_ai_tab):
+            # Route to AI Affiliate workspace if user dropped images (or is on AI mode with image folder)
+            on_ai_mode = (self.active_mode == "✨ Tạo Video AI")
+            if valid_images and (not valid_videos or on_ai_mode):
                 self._handle_ai_image_paths(valid_images)
-                self.tabview.set("✨ Tạo Video AI")
+                self.mode_switch.set("✨ Tạo Video AI")
+                self._on_mode_change("✨ Tạo Video AI")
                 return
 
             if not valid_videos:
@@ -859,6 +920,10 @@ class AppWindow(ctk.CTk):
                     parent=self
                 )
                 return
+
+            if self.active_mode != "🎬 Edit Video":
+                self.mode_switch.set("🎬 Edit Video")
+                self._on_mode_change("🎬 Edit Video")
 
             def _natural_sort_key(s):
                 return [int(text) if text.isdigit() else text.lower() for text in re.split(r'(\d+)', os.path.basename(s))]
@@ -1095,8 +1160,7 @@ class AppWindow(ctk.CTk):
         save_settings(ai_settings)
 
         self.is_processing = True
-        self.btn_start.configure(state="disabled", text="⏳ ĐANG TẠO VIDEO AI...")
-        self.btn_gen_ai_video.configure(state="disabled", text="⏳ ĐANG TẠO VIDEO AI QUẢNG CÁO...")
+        self.btn_start.configure(state="disabled", text="⏳ ĐANG TẠO VIDEO AI QUẢNG CÁO...")
         self.btn_open_folder.configure(state="disabled")
         self.btn_play_video.configure(state="disabled")
         self.prog_bar.set(0.0)
@@ -1211,9 +1275,11 @@ class AppWindow(ctk.CTk):
         if self.is_processing:
             return
 
-        # If user is currently on the AI Video tab and clicks the main Start button, run AI Video generator
-        if self.tabview.get() == "✨ Tạo Video AI":
+        if self.active_mode == "✨ Tạo Video AI":
             self._start_ai_video_process()
+            return
+        if self.active_mode == "🤖 Cài Đặt Gemini":
+            self._test_gemini_connection()
             return
 
         if not self.input_videos:
@@ -1368,19 +1434,17 @@ class AppWindow(ctk.CTk):
 
     def _on_finish_success(self, result_video):
         self.is_processing = False
-        self.btn_start.configure(state="normal", text="🚀 BẮT ĐẦU TIẾN HÀNH EDIT")
-        self.btn_gen_ai_video.configure(state="normal", text="🎬 TẠO VIDEO AI QUẢNG CÁO TIKTOK AFFILIATE")
+        self._refresh_action_button()
         self.btn_open_folder.configure(state="normal")
         self.btn_play_video.configure(state="normal")
         self._log(f"✅ Hoàn thành xuất sắc: {os.path.basename(result_video)}")
-        messagebox.showinfo("Hoàn Tất", f"Video của bạn đã được edit và xuất xong thành công!\n\nĐường dẫn: {result_video}")
+        messagebox.showinfo("Hoàn Tất", f"Video của bạn đã được xử lý và xuất xong thành công!\n\nĐường dẫn: {result_video}")
 
     def _on_finish_error(self, err_msg):
         self.is_processing = False
-        self.btn_start.configure(state="normal", text="🚀 BẮT ĐẦU TIẾN HÀNH EDIT")
-        self.btn_gen_ai_video.configure(state="normal", text="🎬 TẠO VIDEO AI QUẢNG CÁO TIKTOK AFFILIATE")
+        self._refresh_action_button()
         self._log(f"❌ XẢY RA LỖI: {err_msg}")
-        messagebox.showerror("Lỗi Quá Trình Edit", f"Đã có lỗi xảy ra:\n{err_msg}")
+        messagebox.showerror("Lỗi Xử Lý", f"Đã có lỗi xảy ra:\n{err_msg}")
 
     def _open_output_dir(self):
         if self.current_output_dir and os.path.exists(self.current_output_dir):
