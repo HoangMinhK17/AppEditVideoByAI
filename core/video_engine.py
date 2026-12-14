@@ -516,9 +516,12 @@ class VideoEngine:
         gemini_model = self.settings.get("gemini_model", "Gemini 3.8 Flash (Google API Key - Khuyên dùng)")
         gemini_client = GeminiClient(gemini_key, gemini_model)
 
+        edit_script = str(self.settings.get("edit_script", "")).strip()
+        use_ai_voice = bool(self.settings.get("edit_ai_voice_enabled", False))
+
         if gemini_key and self.settings.get("enable_gemini", True):
             self._log(f"Đang phân tích kịch bản bằng Gemini AI ({gemini_model})...")
-            ai_data = gemini_client.analyze_script(transcript_segments)
+            ai_data = gemini_client.analyze_script(transcript_segments, user_context=edit_script)
         else:
             self._log("Chưa cấu hình Gemini API Key -> Dùng AI nhận diện thông minh nội bộ...")
             ai_data = gemini_client._fallback_analysis(transcript_segments)
@@ -565,6 +568,28 @@ class VideoEngine:
         base_name = os.path.splitext(os.path.basename(primary_video))[0]
         timeline_dur = sum(b - a for a, b, r in cut_segments)
 
+        # Optional AI Voiceover & Script-Aligned Timeline
+        ai_voice_wav = None
+        if edit_script and use_ai_voice:
+            from .ai_video_generator import AIVideoGenerator
+            self._log("🎙️ Đang tạo giọng AI đọc theo lời thoại & bối cảnh đã nhập...")
+            ai_gen = AIVideoGenerator(self.settings, log_callback=self._log)
+            ai_raw = os.path.join(work_dir, "edit_ai_voice.wav")
+            ai_voice_wav, ai_dur, ai_subs = ai_gen._generate_voiceover(
+                edit_script,
+                ai_raw,
+                voice_id=str(self.settings.get("edit_ai_voice", "vi-VN-HoaiMyNeural")),
+                rate_str=str(self.settings.get("edit_ai_voice_rate", "+12%")),
+                voice_enabled=True,
+            )
+            remapped_subtitles = [{"s": sc["s"], "e": sc["e"], "text": sc["text"], "words": []} for sc in ai_subs]
+            target_dur = ai_dur + 0.4
+            speech_ranges = self._fit_ranges_to_duration(speech_ranges, target_dur)
+            hook_seg = None
+            cut_segments = [(a, b, "main") for a, b in speech_ranges]
+            timeline_dur = sum(b - a for a, b, _ in cut_segments)
+            self._log(f"✂ Đã căn chỉnh video theo lời thoại AI ({timeline_dur:.1f}s, {len(remapped_subtitles)} phụ đề).")
+
         # Step 8: Generate Styled ASS Subtitle file
         ass_file = os.path.join(work_dir, "subtitles.ass")
         sub_gen = SubtitleGenerator(
@@ -579,7 +604,7 @@ class VideoEngine:
             width=out_w,
             height=out_h,
             highlights=highlights,
-            total_duration=total_duration,
+            total_duration=timeline_dur,
             ai_data=ai_data,
             base_name=base_name
         )
@@ -596,8 +621,20 @@ class VideoEngine:
 
         # Step 10: Cut voice track + enhance audio & mix BGM (audio only -> fast)
         self._set_progress(0.62)
-        self._log(f"Đang cắt ghép âm thanh ({len(speech_ranges)} đoạn, thời lượng mới {timeline_dur:.1f}s) & tối ưu giọng nói...")
-        enhanced_audio_wav = self._finish_audio(branches, work_dir)
+        if ai_voice_wav and os.path.exists(ai_voice_wav):
+            enhanced_audio_wav = os.path.join(work_dir, "audio_ai_enhanced.wav")
+            bgm_path = self.settings.get("bgm_path") if self.settings.get("bgm_enabled", False) else None
+            self.audio_proc.enhance_audio(
+                voice_wav=ai_voice_wav,
+                output_wav=enhanced_audio_wav,
+                bgm_path=bgm_path,
+                bgm_vol=float(self.settings.get("bgm_volume", 0.14)),
+                loudnorm=True,
+                voice_enhancement=True,
+            )
+        else:
+            self._log(f"Đang cắt ghép âm thanh ({len(speech_ranges)} đoạn, thời lượng mới {timeline_dur:.1f}s) & tối ưu giọng nói...")
+            enhanced_audio_wav = self._finish_audio(branches, work_dir)
 
         # Step 11: Single-pass final render
         self._set_progress(0.70)
@@ -688,8 +725,10 @@ class VideoEngine:
         gemini_model = self.settings.get("gemini_model", "Gemini 3.8 Flash (Google API Key - Khuyên dùng)")
         gemini_client = GeminiClient(gemini_key, gemini_model)
 
+        edit_script = str(self.settings.get("edit_script", "")).strip()
+        use_ai_voice = bool(self.settings.get("edit_ai_voice_enabled", False))
         self._log(f"🧠 Gemini AI ({gemini_model}) đang phân tích bối cảnh chung của {len(clips_info)} video...")
-        ai_data = gemini_client.analyze_multi_clip_script(clips_info)
+        ai_data = gemini_client.analyze_multi_clip_script(clips_info, user_context=edit_script)
         if not isinstance(ai_data, dict):
             ai_data = {}
 
@@ -753,6 +792,26 @@ class VideoEngine:
         self._set_progress(0.58)
         remapped_subtitles = self._remap_subtitles_multi(clips_info, cut_segments)
 
+        # Optional AI Voiceover & Script-Aligned Timeline (Multi-clip)
+        ai_voice_wav = None
+        if edit_script and use_ai_voice:
+            from .ai_video_generator import AIVideoGenerator
+            self._log("🎙️ Đang tạo giọng AI đọc theo lời thoại & bối cảnh đã nhập (đa clip)...")
+            ai_gen = AIVideoGenerator(self.settings, log_callback=self._log)
+            ai_raw = os.path.join(work_dir, "edit_ai_voice_multi.wav")
+            ai_voice_wav, ai_dur, ai_subs = ai_gen._generate_voiceover(
+                edit_script,
+                ai_raw,
+                voice_id=str(self.settings.get("edit_ai_voice", "vi-VN-HoaiMyNeural")),
+                rate_str=str(self.settings.get("edit_ai_voice_rate", "+12%")),
+                voice_enabled=True,
+            )
+            remapped_subtitles = [{"s": sc["s"], "e": sc["e"], "text": sc["text"], "words": []} for sc in ai_subs]
+            target_dur = ai_dur + 0.4
+            branches, cut_segments = self._fit_multi_branches(clips_info, ordered_ids, target_dur)
+            timeline_dur = sum(cb - ca for cid, ca, cb, role in cut_segments)
+            self._log(f"✂ Đã đồng bộ đa clip theo giọng đọc AI ({timeline_dur:.1f}s, {len(remapped_subtitles)} phụ đề).")
+
         parent_folder = os.path.basename(os.path.dirname(input_videos[0]))
         base_name = f"{parent_folder}_merged" if parent_folder and parent_folder.lower() not in {"desktop", "downloads"} else "video_merged"
 
@@ -780,8 +839,20 @@ class VideoEngine:
 
         # 6. Audio: cut voice track + enhance & mix BGM
         self._set_progress(0.62)
-        self._log(f"Đang cắt ghép âm thanh {len(cut_segments)} đoạn (thời lượng mới {timeline_dur:.1f}s) & tối ưu giọng nói...")
-        enhanced_audio_wav = self._finish_audio(branches, work_dir)
+        if ai_voice_wav and os.path.exists(ai_voice_wav):
+            enhanced_audio_wav = os.path.join(work_dir, "audio_ai_enhanced_multi.wav")
+            bgm_path = self.settings.get("bgm_path") if self.settings.get("bgm_enabled", False) else None
+            self.audio_proc.enhance_audio(
+                voice_wav=ai_voice_wav,
+                output_wav=enhanced_audio_wav,
+                bgm_path=bgm_path,
+                bgm_vol=float(self.settings.get("bgm_volume", 0.14)),
+                loudnorm=True,
+                voice_enhancement=True,
+            )
+        else:
+            self._log(f"Đang cắt ghép âm thanh {len(cut_segments)} đoạn (thời lượng mới {timeline_dur:.1f}s) & tối ưu giọng nói...")
+            enhanced_audio_wav = self._finish_audio(branches, work_dir)
 
         # 7. Render
         self._set_progress(0.70)
@@ -799,6 +870,57 @@ class VideoEngine:
         self._set_progress(1.0)
         self._log(f"🎉 XUẤT VIDEO HOÀN TẤT: {final_output_path}")
         return final_output_path
+
+    def _fit_ranges_to_duration(self, ranges, target_dur):
+        """Trim or repeat cut ranges so total duration matches AI voiceover cleanly."""
+        if not ranges or target_dur <= 0.5:
+            return ranges
+        out = []
+        acc = 0.0
+        idx = 0
+        while acc < target_dur - 0.05 and idx < 200:
+            a, b = ranges[idx % len(ranges)]
+            seg_d = b - a
+            if seg_d <= 0.05:
+                idx += 1
+                continue
+            rem = target_dur - acc
+            if seg_d <= rem:
+                out.append((a, b))
+                acc += seg_d
+            else:
+                nb = self._snap(a + rem)
+                if nb > a + 0.1:
+                    out.append((a, nb))
+                    acc += (nb - a)
+                break
+            idx += 1
+        return out or ranges
+
+    def _fit_multi_branches(self, clips_info, ordered_ids, target_dur):
+        """Build multi-clip branches trimmed/repeated cleanly to match AI voiceover duration."""
+        branches = []
+        cut_segments = []
+        acc = 0.0
+        loop_idx = 0
+        valid_ids = [cid for cid in ordered_ids if clips_info[cid]["speech_cuts"]]
+        if not valid_ids:
+            return branches, cut_segments
+        while acc < target_dur - 0.05 and loop_idx < 40:
+            for cid in valid_ids:
+                if acc >= target_dur - 0.05:
+                    break
+                c = clips_info[cid]
+                rem = target_dur - acc
+                fitted = self._fit_ranges_to_duration(c["speech_cuts"], min(rem, sum(b - a for a, b in c["speech_cuts"])))
+                if not fitted:
+                    continue
+                for ca, cb in fitted:
+                    cut_segments.append((cid, ca, cb, "main"))
+                    acc += (cb - ca)
+                branches.append(self._make_branch(c["path"], c["wav"], fitted, c["scale"]))
+            loop_idx += 1
+        return branches, cut_segments
 
     def _remap_subtitles(self, original_segments, cut_segments):
         """Map speech timestamps from original cuts into the contiguous final timeline."""

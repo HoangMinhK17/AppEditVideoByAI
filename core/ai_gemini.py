@@ -100,10 +100,10 @@ class GeminiClient:
 
         return False, f"Lỗi kết nối Gemini API: {last_err}"
 
-    def _send_prompt(self, prompt, timeout=90, json_mode=False):
-        """Send prompt to Antigravity local agent or Gemini API, return parsed JSON or None."""
-        # Try Antigravity Link first if in Antigravity mode
-        if self.is_antigravity_mode() and os.path.exists(AGENTAPI_BAT):
+    def _send_prompt(self, prompt, timeout=90, json_mode=False, media_parts=None):
+        """Send prompt (optionally with multimodal image parts) to Antigravity local agent or Gemini API."""
+        # Try Antigravity Link first if in Antigravity mode (text-only fallback if no media_parts)
+        if self.is_antigravity_mode() and os.path.exists(AGENTAPI_BAT) and not media_parts:
             try:
                 model_flag = "flash" if "flash" in self.model.lower() else "pro"
                 cmd = [AGENTAPI_BAT, "new-conversation", f"--model={model_flag}", prompt]
@@ -131,23 +131,26 @@ class GeminiClient:
             gen_cfg = {"temperature": 0.25}
             if json_mode:
                 gen_cfg["responseMimeType"] = "application/json"
+            parts = []
+            if media_parts:
+                parts.extend(media_parts)
+            parts.append({"text": prompt})
             payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
+                "contents": [{"parts": parts}],
                 "generationConfig": gen_cfg
             }
 
-            read_to = max(25, int(timeout))
+            read_to = max(30, int(timeout))
             for target_model in candidate_models:
                 url = f"{self.base_url}/{target_model}:generateContent?key={self.api_key}"
                 try:
-                    resp = requests.post(url, json=payload, timeout=(10, read_to))
+                    resp = requests.post(url, json=payload, timeout=(15, read_to))
                     if resp.status_code == 400 and json_mode:
-                        # Retry without responseMimeType if model does not support it
                         fb_payload = {
-                            "contents": [{"parts": [{"text": prompt}]}],
+                            "contents": [{"parts": parts}],
                             "generationConfig": {"temperature": 0.25}
                         }
-                        resp = requests.post(url, json=fb_payload, timeout=(10, read_to))
+                        resp = requests.post(url, json=fb_payload, timeout=(15, read_to))
                     if resp.status_code == 200:
                         raw_text = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
                         cleaned = re.sub(r"^```json\s*", "", raw_text.strip(), flags=re.MULTILINE)
@@ -168,15 +171,23 @@ class GeminiClient:
 
         return None
 
-    def analyze_script(self, transcript_items):
+    def analyze_script(self, transcript_items, user_context=""):
         """Analyze transcript segments using Antigravity Agent or Gemini API."""
-        if not transcript_items:
+        if not transcript_items and not (user_context or "").strip():
             return self._fallback_analysis(transcript_items)
 
         simplified_lines = []
         for item in transcript_items:
             simplified_lines.append(f"[{item['s']:.2f} - {item['e']:.2f}] {item['text']}")
         transcript_text = "\n".join(simplified_lines[:150])
+        ctx_block = ""
+        if (user_context or "").strip():
+            ctx_block = (
+                "\n--- BỐI CẢNH & LỜI THOẠI YÊU CẦU TỪ NGƯỜI DÙNG (ƯU TIÊN CAO NHẤT) ---\n"
+                f"{user_context.strip()}\n"
+                "--- HẾT YÊU CẦU ---\n"
+                "Hãy chọn Hook, từ khóa highlight và viết tiêu đề/caption/SEO bám sát bối cảnh và lời thoại yêu cầu ở trên.\n"
+            )
 
         prompt = f"""
 Bạn là chuyên gia dựng video ngắn (TikTok, Reels, YouTube Shorts) triệu view.
@@ -185,6 +196,7 @@ Dưới đây là bản transcript của một video quay thô:
 --- TRANSCRIPT ---
 {transcript_text}
 --- HẾT TRANSCRIPT ---
+{ctx_block}
 
 Nhiệm vụ của bạn:
 1. VIRAL HOOK: Tìm 1 đoạn thoại ấn tượng nhất (dài khoảng 3 đến 5 giây) trong video có tính tò mò, gây sốc, báo giá, hoặc câu hỏi giật gân để đặt lên 3-5 giây đầu tiên của video.
@@ -219,7 +231,7 @@ HÃY TRẢ VỀ DUY NHẤT ĐỊNH DẠNG JSON HỢP LỆ (không có chữ mark
 
         return self._fallback_analysis(transcript_items)
 
-    def analyze_multi_clip_script(self, clips_info):
+    def analyze_multi_clip_script(self, clips_info, user_context=""):
         """
         Contextually analyze and order multiple raw video clips to match the overall story arc.
         clips_info: list of dicts {
@@ -241,6 +253,14 @@ HÃY TRẢ VỀ DUY NHẤT ĐỊNH DẠNG JSON HỢP LỆ (không có chữ mark
             clip_prompts.append(f"{header_str}\n{body_str}")
 
         all_clips_text = "\n\n".join(clip_prompts)
+        ctx_block = ""
+        if (user_context or "").strip():
+            ctx_block = (
+                "\n--- BỐI CẢNH & LỜI THOẠI YÊU CẦU TỪ NGƯỜI DÙNG (ƯU TIÊN CAO NHẤT) ---\n"
+                f"{user_context.strip()}\n"
+                "--- HẾT YÊU CẦU ---\n"
+                "Hãy sắp xếp thứ tự clip, chọn Hook và viết SEO bám sát 100% bối cảnh và lời thoại người dùng yêu cầu ở trên!\n"
+            )
 
         prompt = f"""
 Bạn là đạo diễn và chuyên gia dựng phim TikTok / Reels / Shorts công nghệ triệu view.
@@ -250,6 +270,7 @@ Dưới đây là nội dung và transcript của từng clip:
 --- DANH SÁCH CLIPS ---
 {all_clips_text}
 --- HẾT DANH SÁCH ---
+{ctx_block}
 
 Nhiệm vụ của bạn là kết nối các clip này thành 1 VIDEO REVIEW HOÀN CHỈNH, MẠCH LẠC, ĐÚNG BỐI CẢNH CHUNG:
 1. XẾP THỨ TỰ CÁC CLIP (clip_order): Sắp xếp thứ tự ID các clip [0, 1, 2...] để tạo thành mạch câu chuyện hấp dẫn nhất:
@@ -426,5 +447,163 @@ HÃY TRẢ VỀ DUY NHẤT ĐỊNH DẠNG JSON HỢP LỆ (không có chữ mark
                 ],
                 "caption": "Mọi người xem hết video để biết thêm chi tiết nhé! Đừng quên bấm Like và Follow kênh để đón xem những video review tiếp theo.",
                 "hashtags": ["#review", "#trending", "#fyp", "#xuhuong", "#congnghe", "#danhgia"]
+            }
+        }
+
+    # ------------------------------------------------------------------ #
+    # AI Affiliate TikTok Video Script & Storyboard Generator
+    # ------------------------------------------------------------------ #
+    def generate_affiliate_script(self, product_name, raw_notes="", price_text="", theme="Cyber AI Tech"):
+        """Generate or upgrade a high-converting TikTok Affiliate voiceover script in Vietnamese."""
+        product_name = (product_name or "Sản phẩm công nghệ AI").strip()
+        raw_notes = (raw_notes or "").strip()
+        price_text = (price_text or "").strip()
+
+        prompt = f"""
+Bạn là bậc thầy viết kịch bản bán hàng TikTok Affiliate triệu view, chuyên phong cách AI công nghệ cuốn hút, nhịp nhanh, chốt đơn cực mạnh.
+Thông tin sản phẩm:
+- Tên sản phẩm: {product_name}
+- Giá / Ưu đãi: {price_text or "Đang có deal hời trong giỏ hàng"}
+- Phong cách chủ đề: {theme}
+- Ý tưởng / ghi chú gốc của người dùng:
+{raw_notes or "(Chưa có, hãy tự sáng tạo kịch bản hấp dẫn dựa trên tên sản phẩm)"}
+
+Yêu cầu kịch bản lời thoại (chỉ viết lời đọc voiceover thuần túy, KHÔNG ghi chú đạo diễn, KHÔNG ký tự đặc biệt thừa, KHÔNG dấu ngoặc vuông):
+1. Dài khoảng 90–140 từ (đọc khoảng 25–40 giây), câu ngắn, gãy gọn, cuốn hút như reviewer TikTok chuyên nghiệp.
+2. Cấu trúc 5 phần liền mạch:
+   - Câu Hook 3 giây đầu cực sốc/tò mò (nhắc đến xu hướng AI hoặc nỗi đau người xem).
+   - Giới thiệu nhanh sản phẩm & điểm ăn tiền số 1.
+   - 2–3 lợi ích thực tế khiến người xem muốn sở hữu ngay.
+   - Báo giá / ưu đãi hời ({price_text or "mức giá bất ngờ"}).
+   - Kêu gọi hành động chốt đơn rõ ràng: nhắc bấm ngay vào giỏ hàng màu vàng góc trái màn hình trước khi hết deal.
+
+Trả về DUY NHẤT JSON hợp lệ theo định dạng:
+{{
+  "script": "Toàn bộ lời thoại tiếng Việt liền mạch ở đây...",
+  "hook_top": "CHỦ ĐỀ AI HOT TREND",
+  "hook_main": "TIÊU ĐỀ HOOK NGẮN 4-6 TỪ",
+  "badge": "AI AFFILIATE HOT"
+}}
+"""
+        parsed = self._send_prompt(prompt, timeout=60, json_mode=True)
+        if parsed and isinstance(parsed, dict) and str(parsed.get("script", "")).strip():
+            return str(parsed["script"]).strip()
+
+        # Smart fallback if offline / no API key
+        price_line = f"Mà mức giá hôm nay đang trợ giá chỉ {price_text}, quá hời luôn!" if price_text else "Mà mức giá hôm nay đang được trợ giá cực hời luôn!"
+        if raw_notes and len(raw_notes) >= 40:
+            return raw_notes
+        return (
+            f"Khoan đã, đừng lướt qua nếu bạn chưa biết đến {product_name} đang gây sốt thời gian gần đây! "
+            f"Nhìn thiết kế hiện đại chuẩn công nghệ AI thế này thôi đã thấy mê rồi. "
+            f"Điểm ăn tiền nhất là cực kỳ tiện lợi, giúp bạn tiết kiệm thời gian mỗi ngày mà trải nghiệm lại mượt mà vượt mong đợi. "
+            f"{raw_notes + ' ' if raw_notes else ''}"
+            f"{price_line} "
+            f"Số lượng ưu đãi có hạn, bạn bấm ngay vào giỏ hàng màu vàng góc trái màn hình để chốt đơn liền tay nhé!"
+        )
+
+    def plan_affiliate_storyboard(self, script_text, num_images, product_name="", price_text="", theme="Cyber AI Tech"):
+        """Create a complete TikTok Affiliate visual storyboard (hook, cards, price pop, CTA, keywords, SEO)."""
+        script_text = (script_text or "").strip()
+        product_name = (product_name or "SẢN PHẨM HOT").strip()
+        price_text = (price_text or "").strip()
+        num_images = max(1, int(num_images or 1))
+
+        prompt = f"""
+Bạn là đạo diễn sáng tạo video quảng cáo TikTok Affiliate chủ đề AI công nghệ.
+Người dùng có {num_images} ảnh sản phẩm và lời thoại sau:
+- Tên sản phẩm: {product_name}
+- Giá / Ưu đãi: {price_text or "Deal sốc giỏ hàng"}
+- Chủ đề: {theme}
+- Lời thoại:
+{script_text}
+
+Hãy thiết kế kế hoạch đồ họa (storyboard) thật lôi cuốn, ngắn gọn, chữ in hoa sắc nét trên màn hình dọc 9:16:
+Trả về DUY NHẤT JSON hợp lệ:
+{{
+  "product_name": "{product_name.upper()}",
+  "header_pill": "AI DEAL HOT",
+  "header_sub": "Tóm tắt 3 điểm mạnh ngắn nối bằng dấu •",
+  "hook_top": "Dòng mở đầu 3-5 từ (VD: CÔNG NGHỆ AI GÂY SỐT)",
+  "hook_main": "Tiêu đề Hook cực gắt 4-6 từ (VD: CHỐT ĐƠN KHÔNG CẦN NGHĨ)",
+  "hook_badge": "TOP TRENDING",
+  "cards": [
+    {{"title": "TÊN ĐIỂM MẠNH 1", "sub": "Mô tả siêu ngắn 4-6 từ", "icon": "star", "accent": "cyan"}},
+    {{"title": "TÊN ĐIỂM MẠNH 2", "sub": "Mô tả siêu ngắn 4-6 từ", "icon": "speed", "accent": "green"}},
+    {{"title": "TÊN ĐIỂM MẠNH 3", "sub": "Mô tả siêu ngắn 4-6 từ", "icon": "gift", "accent": "red"}}
+  ],
+  "price_text": "{price_text or 'DEAL SỐC HÔM NAY'}",
+  "price_tag": "SĂN NGAY KẺO LỠ",
+  "cta_button": "BẤM GIỎ HÀNG GÓC TRÁI ↙",
+  "cta_sub": "Ưu đãi trợ giá có hạn • Freeship",
+  "keywords": ["từ khóa 1", "từ khóa 2", "từ khóa 3", "từ khóa 4", "từ khóa 5"],
+  "seo": {{
+    "titles": [
+      "Tiêu đề TikTok giật tít 1",
+      "Tiêu đề TikTok giật tít 2",
+      "Tiêu đề TikTok giật tít 3"
+    ],
+    "caption": "Caption bán hàng TikTok Affiliate cuốn hút kèm lời kêu gọi bấm giỏ hàng...",
+    "hashtags": ["#tiktokshop", "#reviewcongnghe", "#aivideo", "#affiliate", "#xuhuong", "#fyp", "#dealhot"]
+  }}
+}}
+Lưu ý: icon chỉ dùng trong tập: ["star", "speed", "gift", "check", "battery", "drop", "plug", "lock", "box", "hand"].
+accent chỉ dùng trong tập: ["cyan", "green", "red", "yellow"].
+"""
+        parsed = self._send_prompt(prompt, timeout=60, json_mode=True)
+        if parsed and isinstance(parsed, dict) and parsed.get("hook_main"):
+            return parsed
+
+        return self._fallback_affiliate_storyboard(script_text, product_name, price_text, theme)
+
+    def _fallback_affiliate_storyboard(self, script_text, product_name, price_text, theme):
+        """Rule-based fallback storyboard for AI Affiliate video."""
+        prod = (product_name or "SIÊU PHẨM AI").strip().upper()
+        # Extract price from script if not explicitly given
+        if not price_text:
+            m = re.search(r"(\d+[\.,]?\d*\s*(?:k|nghìn|ngàn|triệu|tr|đ|vnd))", script_text, re.IGNORECASE)
+            price_text = m.group(1).upper() if m else "GIÁ ƯU ĐÃI HÔM NAY"
+
+        # Split script sentences to build short feature cards
+        sents = [s.strip() for s in re.split(r"[.!?\n]+", script_text) if len(s.strip()) > 8]
+        default_cards = [
+            {"title": "THIẾT KẾ CHUẨN AI", "sub": "Nổi bật • Hiện đại • Tinh tế", "icon": "star", "accent": "cyan"},
+            {"title": "HIỆU NĂNG VƯỢT TRỘI", "sub": "Tiện lợi • Tối ưu trải nghiệm", "icon": "speed", "accent": "green"},
+            {"title": "DEAL HỜI GIỎ HÀNG", "sub": "Trợ giá sốc • Số lượng có hạn", "icon": "gift", "accent": "red"},
+        ]
+        if len(sents) >= 3:
+            for idx in range(min(3, len(sents) - 1)):
+                snippet = sents[idx + 1]
+                words = snippet.split()
+                short_sub = " ".join(words[:7]) + ("..." if len(words) > 7 else "")
+                default_cards[idx]["sub"] = short_sub
+
+        # Extract numeric / high-impact keywords
+        kws = ["AI", "SIÊU PHẨM", "GIỎ HÀNG", "TRỢ GIÁ", "SALE", "DEAL", "CHỐT ĐƠN"]
+        for m in re.findall(r"\b\d+[\.,]?\d*\s*(?:k|%|triệu|nghìn|giây|phút|giờ|w|mah)?\b", script_text, re.IGNORECASE):
+            if m.strip():
+                kws.append(m.strip())
+
+        return {
+            "product_name": prod,
+            "header_pill": "AI DEAL HOT",
+            "header_sub": "Chính Hãng • Deal Hời • Bấm Giỏ Hàng Góc Trái",
+            "hook_top": f"🔥 {theme.upper()}" if theme else "🔥 AI REVIEW HOT TREND",
+            "hook_main": f"{prod} CÓ GÌ HOT?",
+            "hook_badge": "AFFILIATE HOT",
+            "cards": default_cards,
+            "price_text": price_text.upper(),
+            "price_tag": "SĂN NGAY KẺO LỠ",
+            "cta_button": "BẤM GIỎ HÀNG GÓC TRÁI ↙",
+            "cta_sub": "Trợ giá TikTok Shop • Số lượng có hạn",
+            "keywords": list(dict.fromkeys(kws))[:10],
+            "seo": {
+                "titles": [
+                    f"🔥 {prod} đang gây sốt TikTok — Giá quá hời!",
+                    f"Đừng bỏ lỡ {prod} nếu bạn đang tìm deal ngon!",
+                    f"Review nhanh {prod}: Đáng tiền hay chỉ là trend?"
+                ],
+                "caption": f"Siêu phẩm {prod} đang có ưu đãi trợ giá cực tốt! Bấm ngay vào giỏ hàng màu vàng góc trái màn hình để săn deal nhé 👇",
+                "hashtags": ["#tiktokshop", "#affiliate", "#review", "#aivideo", "#congnghe", "#dealhot", "#xuhuong", "#fyp"]
             }
         }

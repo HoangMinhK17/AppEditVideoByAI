@@ -19,6 +19,7 @@ import json
 import math
 import time
 import wave
+import base64
 import random
 import shutil
 import threading
@@ -58,6 +59,75 @@ def _col(hexrgb):
 WHITE, YEL, RED, DARK, GRAY, GREEN, CYAN = (_col("FFFFFF"), _col("FFD60A"), _col("FF3B5C"), _col("0E1116"),
                                             _col("C9CED6"), _col("22C55E"), _col("22D3EE"))
 ACCENTS = {"red": RED, "cyan": CYAN, "green": GREEN, "yellow": YEL, "blue": CYAN, "white": WHITE}
+
+# Hồ sơ nhịp dựng chuyên nghiệp theo từng phong cách được chọn
+STYLE_PROFILES = {
+    "tech_review_studio": {
+        "name": "Tech Review Studio",
+        "silence_pad": 0.11,
+        "broll_min": 3.0,
+        "broll_max": 5.5,
+        "max_cards": 8,
+        "zoom_alt": 1.07,
+        "zoom_cadence": 2.2,
+        "flash_on_cut": True,
+        "default_cta": "FOLLOW ĐỂ XEM REVIEW TIẾP",
+        "default_hook_main": "CÓ ĐÁNG MUA?",
+        "default_badge": "REVIEW THỰC TẾ",
+    },
+    "vlog_lifestyle": {
+        "name": "Vlog Đời Thường",
+        "silence_pad": 0.20,
+        "broll_min": 3.2,
+        "broll_max": 5.8,
+        "max_cards": 3,
+        "zoom_alt": 1.04,
+        "zoom_cadence": 3.5,
+        "flash_on_cut": False,
+        "default_cta": "FOLLOW ĐỂ XEM VLOG TIẾP",
+        "default_hook_main": "MỘT NGÀY CÙNG MÌNH",
+        "default_badge": "DAILY VLOG",
+    },
+    "affiliate_sales": {
+        "name": "Affiliate Chốt Đơn TikTok",
+        "silence_pad": 0.08,
+        "broll_min": 2.0,
+        "broll_max": 3.6,
+        "max_cards": 7,
+        "zoom_alt": 1.10,
+        "zoom_cadence": 1.7,
+        "flash_on_cut": True,
+        "default_cta": "BẤM GIỎ HÀNG GÓC TRÁI ↙",
+        "default_hook_main": "DEAL HỜI KHÔNG THỂ BỎ LỠ!",
+        "default_badge": "DEAL HOT TIKTOK",
+    },
+    "news_edu": {
+        "name": "Tin Tức / Kiến Thức AI",
+        "silence_pad": 0.10,
+        "broll_min": 2.6,
+        "broll_max": 4.4,
+        "max_cards": 8,
+        "zoom_alt": 1.06,
+        "zoom_cadence": 2.0,
+        "flash_on_cut": True,
+        "default_cta": "FOLLOW ĐỂ CẬP NHẬT TIN MỚI",
+        "default_hook_main": "BẠN ĐÃ BIẾT CHƯA?",
+        "default_badge": "TIN NÓNG AI",
+    },
+    "storytelling": {
+        "name": "Kể Chuyện / Storytelling",
+        "silence_pad": 0.24,
+        "broll_min": 4.0,
+        "broll_max": 7.0,
+        "max_cards": 3,
+        "zoom_alt": 1.05,
+        "zoom_cadence": 4.0,
+        "flash_on_cut": False,
+        "default_cta": "FOLLOW ĐỂ NGHE TIẾP NHÉ",
+        "default_hook_main": "CÂU CHUYỆN THẬT 100%",
+        "default_badge": "STORYTELLING",
+    },
+}
 
 ICONS = {
     "check": "m 0 24 l 8 16 l 17 25 l 36 6 l 44 14 l 17 41",
@@ -441,16 +511,64 @@ class StudioEngine:
                     c["raw_wav"], silence_db=float(self.settings.get("studio_silence_db", -35.0)),
                     min_duration=float(self.settings.get("studio_silence_min", 0.35)))
             c["has_speech"] = sum(s["e"] - s["s"] for s in c["segments"]) >= 1.2
+            self._analyze_clip_visuals(c)
             clips.append(c)
+
+        if len(clips) > 1:
+            prof = self._style_profile()
+            n_talk = sum(1 for c in clips if c["has_speech"])
+            n_broll = len(clips) - n_talk
+            self._log(f"📂 Phân tích folder {len(clips)} video ({n_talk} clip lời thoại, {n_broll} clip B-roll/hình ảnh) "
+                      f"theo phong cách [{prof['name']}]...")
 
         with open(os.path.join(output_dir, "transcript.json"), "w", encoding="utf-8") as f:
             json.dump([{"clip": c["name"], "segments": c["segments"]} for c in clips], f, ensure_ascii=False, indent=2)
 
-        # 2. Kịch bản dựng bằng Gemini ----------------------------------------
+        self._ai_voice_wav = None
+        self._ai_voice_subs = None
+        ai_sents = []
+        ai_dur = 0.0
+
+        edit_script = str(self.settings.get("edit_script", "")).strip()
+        use_ai_voice = bool(self.settings.get("edit_ai_voice_enabled", False))
+
+        # 1b. Nếu bật Giọng AI đọc lời thoại -> tạo voiceover TRƯỚC để biết chính xác mốc giây từng câu thoại
+        if edit_script and use_ai_voice:
+            from .ai_video_generator import AIVideoGenerator
+            self._log("🎙️ Đang tạo giọng AI đọc theo lời thoại & bối cảnh đã nhập...")
+            ai_gen = AIVideoGenerator(self.settings, log_callback=self._log)
+            ai_wav_raw = os.path.join(work, "edit_ai_voice.wav")
+            ai_wav, ai_dur, ai_subs = ai_gen._generate_voiceover(
+                edit_script,
+                ai_wav_raw,
+                voice_id=str(self.settings.get("edit_ai_voice", "tiktok:BV075_streaming")),
+                rate_str=str(self.settings.get("edit_ai_voice_rate", "+12%")),
+                voice_enabled=True,
+            )
+            self._ai_voice_wav = ai_wav
+            self._ai_voice_subs = ai_subs
+            ai_sents = getattr(ai_gen, "last_sentence_events", None) or ai_subs
+
+        # 1c. Trích xuất khung hình đại diện (keyframes) để Gemini Vision NHÌN THẤY nội dung từng video
+        media_parts = []
+        if len(clips) > 1 or (edit_script and use_ai_voice):
+            per_c = 2 if len(clips) <= 6 else 1
+            media_parts = self._extract_clip_keyframes(clips, work, per_clip=per_c)
+
+        # 2. Kịch bản dựng bằng Gemini Vision ---------------------------------
         self._prog(0.36)
-        raw_plan = self._ask_gemini(clips)
+        raw_plan = self._ask_gemini(
+            clips,
+            media_parts=media_parts,
+            voice_sents=ai_sents if (edit_script and use_ai_voice) else None,
+            voice_dur=ai_dur if (edit_script and use_ai_voice) else 0.0,
+        )
         plan = self._sanitize_plan(raw_plan, clips)
-        self._log(f"🧠 Kịch bản: {'Gemini AI' if raw_plan else 'AI offline (từ khóa)'} — "
+        if isinstance(raw_plan, dict) and isinstance(raw_plan.get("clip_descriptions"), dict):
+            desc_str = " | ".join(f"Clip {k}: {v}" for k, v in raw_plan["clip_descriptions"].items())
+            if desc_str:
+                self._log(f"👁️ AI nhận diện hình ảnh: {desc_str}")
+        self._log(f"🧠 Kịch bản: {'Gemini Vision AI' if raw_plan else 'AI offline (từ khóa)'} — "
                   f"{len(plan['cards'])} thẻ đồ họa, {len(plan['remove'])} đoạn vấp/lặp cần cắt, "
                   f"{len(plan['captions'])} câu phụ đề")
         with open(os.path.join(work, "studio_plan.json"), "w", encoding="utf-8") as f:
@@ -458,7 +576,14 @@ class StudioEngine:
 
         # 3. EDL ---------------------------------------------------------------
         self._prog(0.46)
-        self._build_edl(clips, plan)
+        if edit_script and use_ai_voice and self._ai_voice_wav:
+            self._build_edl_from_script_shots(clips, raw_plan, ai_sents, ai_dur + 0.35)
+            self._log(f"✂ Đã cắt ghép đúng thứ tự & bối cảnh lời thoại AI: {self.TOTAL:.1f}s ({len(self._ai_voice_subs)} cụm phụ đề)")
+        else:
+            self._build_edl(clips, plan)
+            if edit_script:
+                self._log("📝 Đã áp dụng bối cảnh & lời thoại người dùng vào kịch bản dựng (giữ giọng gốc video).")
+
         self._log(f"✂ Timeline: {len(self.segs)} đoạn, thời lượng {self.TOTAL:.1f}s "
                   f"(gốc {sum(c['info']['dur'] for c in clips):.1f}s), hook {self.HOOK_LEN:.2f}s")
 
@@ -486,8 +611,39 @@ class StudioEngine:
         self._log(f"🎉 XUẤT VIDEO HOÀN TẤT: {out_path}")
         return out_path
 
+    def _extract_clip_keyframes(self, clips, work, per_clip=2):
+        """Extract compact JPEG keyframes via FFmpeg so Gemini Vision can actually SEE each video clip."""
+        parts = []
+        max_clips = min(len(clips), 12)
+        extracted = 0
+        for c in clips[:max_clips]:
+            dur = max(0.5, float(c["info"]["dur"] or 1.0))
+            fracs = [0.25, 0.65] if (per_clip >= 2 and dur >= 2.0) else [0.40]
+            clip_imgs = []
+            for fi, fr in enumerate(fracs):
+                ts = max(0.1, min(dur - 0.1, dur * fr))
+                jpg_path = os.path.join(work, f"kf_c{c['id']:02d}_{fi}.jpg")
+                cmd = [
+                    self.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                    "-ss", f"{ts:.2f}", "-i", c["path"],
+                    "-frames:v", "1", "-vf", "scale=360:-2", "-q:v", "6", jpg_path
+                ]
+                subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=_NO_WINDOW)
+                if os.path.exists(jpg_path) and os.path.getsize(jpg_path) > 500:
+                    with open(jpg_path, "rb") as f:
+                        b64 = base64.b64encode(f.read()).decode("ascii")
+                    clip_imgs.append(b64)
+                    extracted += 1
+            if clip_imgs:
+                parts.append({"text": f"[HÌNH ẢNH THỰC TẾ CỦA CLIP {c['id']} - {c['name']} (dài {dur:.1f}s)]:"})
+                for b64 in clip_imgs:
+                    parts.append({"inlineData": {"mimeType": "image/jpeg", "data": b64}})
+        if extracted:
+            self._log(f"👁️ Đã trích xuất {extracted} khung hình đại diện để Gemini Vision xem và ghép đúng bối cảnh...")
+        return parts
+
     # ------------------------------------------------------------------ Gemini
-    def _ask_gemini(self, clips):
+    def _ask_gemini(self, clips, media_parts=None, voice_sents=None, voice_dur=0.0):
         key = str(self.settings.get("gemini_api_key", "")).strip()
         model = str(self.settings.get("gemini_model", ""))
         if not self.settings.get("enable_gemini", True) or (not key and "Antigravity" not in model):
@@ -495,7 +651,10 @@ class StudioEngine:
             return None
         lines, total = [], 0
         for c in clips:
-            lines.append(f"=== CLIP {c['id']}: {c['name']} (dài {c['info']['dur']:.1f}s"
+            role_lbl = c.get("role_hint", "broll_action")
+            bh = c.get("best_window", (0.0, c["info"]["dur"]))
+            lines.append(f"=== CLIP {c['id']}: {c['name']} (dài {c['info']['dur']:.1f}s, vai trò: {role_lbl}, "
+                         f"đoạn hình đẹp nhất: {bh[0]:.1f}s-{bh[1]:.1f}s"
                          f"{'' if c['has_speech'] else ', KHÔNG lời thoại / B-roll'}) ===")
             for s in c["segments"]:
                 if total > 450:
@@ -504,20 +663,217 @@ class StudioEngine:
                 total += 1
         hint = str(self.settings.get("product_name", "")).strip()
         pill = str(self.settings.get("pill_label", "REVIEW")).strip() or "REVIEW"
+        edit_script = str(self.settings.get("edit_script", "")).strip()
+        edit_style = str(self.settings.get("edit_style", "tech_review_studio")).lower()
+        style_guides = {
+            "vlog_lifestyle": (
+                "PHONG CÁCH VLOG ĐỜI THƯỜNG (LIFESTYLE): Giọng điệu gần gũi, nhẹ nhàng, tự nhiên như kể chuyện hàng ngày. "
+                "Chỉ dùng 2-4 thẻ đồ họa ngắn gọn tinh tế, không quá ồn ào; CTA dạng 'FOLLOW ĐỂ XEM VLOG TIẾP'."
+            ),
+            "affiliate_sales": (
+                "PHONG CÁCH AFFILIATE CHỐT ĐƠN TIKTOK: Nhịp nhanh, Hook đánh thẳng vào deal hời/nỗi đau, "
+                "làm nổi bật giá & ưu đãi, CTA dạng 'BẤM GIỎ HÀNG GÓC TRÁI ↙'."
+            ),
+            "news_edu": (
+                "PHONG CÁCH TIN TỨC / KIẾN THỨC AI: Nhịp gọn gàng, chuyên nghiệp, nhấn mạnh số liệu và các ý chính dạng bullet, "
+                "CTA dạng 'FOLLOW ĐỂ CẬP NHẬT TIN MỚI'."
+            ),
+            "storytelling": (
+                "PHONG CÁCH KỂ CHUYỆN (STORYTELLING): Giữ mạch cảm xúc tự nhiên, không cắt quá gắt làm mất cảm xúc, "
+                "dùng ít thẻ đồ họa để tập trung vào câu chuyện và phụ đề cảm xúc."
+            ),
+        }
         prompt = STUDIO_PROMPT.replace("{TRANSCRIPT}", "\n".join(lines)) \
             .replace("{N}", str(len(clips))) \
             .replace("{HINT}", hint or "(không có – tự suy ra từ lời thoại)") \
             .replace("{PILL}", pill)
-        self._log(f"🧠 Gemini ({model or 'API'}) đang lên kịch bản dựng: hook, cắt câu vấp, thẻ đồ họa, phụ đề...")
+        if edit_style in style_guides:
+            prompt += f"\n\n--- ĐỊNH HƯỚNG PHONG CÁCH DỰNG ---\n{style_guides[edit_style]}\n"
+        if edit_script:
+            prompt += (
+                "\n\n--- BỐI CẢNH & LỜI THOẠI YÊU CẦU TỪ NGƯỜI DÙNG (ƯU TIÊN CAO NHẤT) ---\n"
+                f"{edit_script}\n"
+                "--- HẾT YÊU CẦU NGƯỜI DÙNG ---\n"
+                "QUAN TRỌNG: Hãy QUAN SÁT KỸ HÌNH ẢNH THỰC TẾ CỦA TỪNG CLIP ĐÍNH KÈM ở trên! "
+                "TUYỆT ĐỐI KHÔNG đoán bừa theo thứ tự tên file — hãy xem ảnh để biết chính xác Clip nào đang quay cảnh gì "
+                "(VD: cảnh thức dậy trên giường, cảnh luộc trứng trên bếp, cảnh mở hộp, cảnh test nước...) và sắp xếp đúng thứ tự theo lời thoại!\n"
+            )
+        if voice_sents and voice_dur > 0:
+            v_lines = [f"  Câu {i} [{s['s']:.2f}s - {s['e']:.2f}s]: {s['text']}" for i, s in enumerate(voice_sents)]
+            prompt += (
+                f"\n--- TIMELINE GIỌNG ĐỌC AI CHÍNH XÁC (Tổng thời lượng: {voice_dur:.2f}s) ---\n"
+                + "\n".join(v_lines) +
+                "\n--- YÊU CẦU BẮT BUỘC KHI CÓ GIỌNG ĐỌC AI ---\n"
+                "Hãy thêm 2 trường sau vào JSON trả về:\n"
+                "1. \"clip_descriptions\": {\"0\": \"mô tả ngắn cảnh thật trong Clip 0\", \"1\": \"mô tả ngắn cảnh thật trong Clip 1\"}\n"
+                "2. \"timeline_shots\": mảng ánh xạ CHÍNH XÁC từng mốc giây lời thoại (từ 0.0 đến "
+                f"{voice_dur:.2f}s, liền mạch không bỏ trống) sang ĐÚNG clip_id có hình ảnh khớp nhất với câu nói đó!\n"
+                "Ví dụ: nếu câu 0 [0.00s - 4.90s] nói về 'thức dậy' và hình ảnh Clip 1 là cảnh thức dậy, "
+                "còn câu 1 [4.90s - 7.10s] nói về 'luộc trứng' và hình ảnh Clip 0 là cảnh luộc trứng thì PHẢI trả về:\n"
+                "\"timeline_shots\": [{\"clip_id\": 1, \"out_start\": 0.0, \"out_end\": 4.9, \"reason\": \"cảnh thức dậy\"}, "
+                "{\"clip_id\": 0, \"out_start\": 4.9, \"out_end\": 7.1, \"reason\": \"cảnh luộc trứng\"}]\n"
+            )
+        elif media_parts:
+            prompt += (
+                "\nHãy thêm trường \"clip_descriptions\": {\"0\": \"mô tả ngắn cảnh trong Clip 0\", ...} vào JSON "
+                "và sắp xếp \"sequence\" / \"clip_order\" dựa trên HÌNH ẢNH THỰC TẾ của từng clip.\n"
+            )
+        self._log(f"🧠 Gemini Vision ({model or 'API'}) đang xem hình ảnh các clip & lên kịch bản dựng đúng bối cảnh...")
         client = GeminiClient(key, model)
         try:
-            data = client._send_prompt(prompt, timeout=150, json_mode=True)
+            data = client._send_prompt(prompt, timeout=150, json_mode=True, media_parts=media_parts)
         except TypeError:
             data = client._send_prompt(prompt)
         if not isinstance(data, dict):
             self._log("⚠ Gemini không phản hồi hợp lệ → chuyển sang AI offline.")
             return None
         return data
+
+    # ------------------------------------------------------------------ Style & Visual Clip Analysis
+    def _style_profile(self):
+        key = str(self.settings.get("edit_style", "tech_review_studio")).lower()
+        return STYLE_PROFILES.get(key, STYLE_PROFILES["tech_review_studio"])
+
+    def _analyze_clip_visuals(self, c):
+        """Fast OpenCV visual analysis to find the sharpest/most dynamic highlight window & classify clip role."""
+        prof = self._style_profile()
+        dur = float(c["info"]["dur"] or 0.0)
+        if c["has_speech"]:
+            c["role_hint"] = "talking_main" if dur >= 22.0 else "talking_short"
+        else:
+            c["role_hint"] = "broll_action"
+
+        target_len = min(dur, (prof["broll_min"] + prof["broll_max"]) * 0.5)
+        if dur <= target_len + 0.8:
+            c["best_window"] = (0.0, dur)
+            c["visual_score"] = 1.0
+            return
+
+        # Sample up to 7 frames quickly with OpenCV to locate the sharpest, highest-action highlight window
+        best_t = min(max(0.5, dur * 0.2), max(0.0, dur - target_len))
+        best_score = 0.0
+        try:
+            cap = cv2.VideoCapture(c["path"])
+            if cap.isOpened():
+                margin = min(0.6, dur * 0.08)
+                usable_end = max(margin + 0.5, dur - target_len - margin * 0.5)
+                n_samples = 7
+                prev_gray = None
+                scores = []
+                for k in range(n_samples):
+                    t_s = margin + (usable_end - margin) * (k / max(1, n_samples - 1))
+                    cap.set(cv2.CAP_PROP_POS_MSEC, t_s * 1000.0)
+                    ok, frame = cap.read()
+                    if not ok or frame is None:
+                        continue
+                    small = cv2.resize(frame, (160, 284), interpolation=cv2.INTER_AREA)
+                    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                    sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+                    motion = float(np.mean(cv2.absdiff(gray, prev_gray))) if prev_gray is not None else 12.0
+                    bright = float(np.mean(gray))
+                    prev_gray = gray
+                    bright_ok = 1.0 if 28.0 <= bright <= 235.0 else 0.35
+                    sc = (min(sharp, 800.0) * 0.5 + min(motion, 40.0) * 10.0) * bright_ok
+                    scores.append((sc, t_s))
+                cap.release()
+                if scores:
+                    best_score, best_t = max(scores, key=lambda x: x[0])
+        except Exception:
+            pass
+
+        w_start = max(0.0, min(best_t, max(0.0, dur - target_len)))
+        w_end = min(dur, w_start + target_len)
+        c["best_window"] = (round(w_start, 2), round(w_end, 2))
+        c["visual_score"] = round(best_score, 1)
+
+    def _smart_folder_sequence(self, clips):
+        """Intelligently order and weave ALL clips in a folder according to clip roles & selected style."""
+        prof = self._style_profile()
+        talking = [c for c in clips if c["has_speech"]]
+        brolls = [c for c in clips if not c["has_speech"]]
+
+        # Case 1: Pure visual / Vlog / Product footage folder (no speech clips)
+        if not talking:
+            seq = []
+            for c in clips:
+                a, b = c.get("best_window", (0.0, c["info"]["dur"]))
+                if len(clips) <= 3 and c["info"]["dur"] > prof["broll_max"] * 2.2:
+                    mid = c["info"]["dur"] * 0.55
+                    seg_len = min(prof["broll_max"], c["info"]["dur"] * 0.35)
+                    seq.append((c["id"], a, min(b, mid - 0.5)))
+                    seq.append((c["id"], mid, min(c["info"]["dur"], mid + seg_len)))
+                else:
+                    seq.append((c["id"], a, b))
+            return seq
+
+        # Case 2: Talking clips (order Intro -> Body -> Price/Conclusion) + B-roll weaving
+        intro_cs, body_cs, outro_cs = [], [], []
+        for c in talking:
+            txt = " ".join(s["text"] for s in c["segments"]).lower()
+            nm = c["name"].lower()
+            if any(k in txt or k in nm for k in ["chào", "mở hộp", "unbox", "đầu tiên", "intro", "hôm nay mình"]):
+                intro_cs.append(c)
+            elif any(k in txt or k in nm for k in ["tổng kết", "kết luận", "giá", "voucher", "chốt đơn", "giỏ hàng", "follow", "outro"]):
+                outro_cs.append(c)
+            else:
+                body_cs.append(c)
+        ordered_talk = intro_cs + body_cs + outro_cs
+        if not brolls:
+            return [(c["id"], 0.0, c["info"]["dur"]) for c in ordered_talk]
+
+        seq = []
+        used_broll = set()
+        topic_map = [
+            (r"nước|rửa|water|chống nước", r"chống nước|kháng nước|rửa"),
+            (r"hộp|unbox|box", r"mở hộp|đập hộp|phụ kiện|trong hộp"),
+            (r"sạc|pin|type|cổng|charge", r"sạc|pin|type-c|cổng|nhanh"),
+            (r"test|thử|demo|cạo|nghe", r"test|thử|trải nghiệm|động cơ|mạnh"),
+        ]
+        splices_by_clip = {c["id"]: [] for c in ordered_talk}
+        main_talk = max(ordered_talk, key=lambda c: c["info"]["dur"])
+
+        for bc in brolls:
+            b_name = bc["name"].lower()
+            ba, bb = bc.get("best_window", (0.0, min(bc["info"]["dur"], prof["broll_max"])))
+            placed = False
+            for fname_re, speech_re in topic_map:
+                if re.search(fname_re, b_name):
+                    for tc in ordered_talk:
+                        for s in tc["segments"]:
+                            if re.search(speech_re, s["text"].lower()):
+                                splices_by_clip[tc["id"]].append((s["e"], bc["id"], ba, bb))
+                                placed = True
+                                used_broll.add(bc["id"])
+                                break
+                        if placed:
+                            break
+                if placed:
+                    break
+
+        remaining_brolls = [bc for bc in brolls if bc["id"] not in used_broll]
+        if remaining_brolls:
+            mt_dur = main_talk["info"]["dur"]
+            n_rem = len(remaining_brolls)
+            for idx, bc in enumerate(remaining_brolls):
+                ba, bb = bc.get("best_window", (0.0, min(bc["info"]["dur"], prof["broll_max"])))
+                t_pos = mt_dur * (0.22 + 0.56 * (idx + 0.5) / max(1, n_rem))
+                if main_talk["segments"]:
+                    nearest = min(main_talk["segments"], key=lambda s: abs(s["e"] - t_pos))
+                    t_pos = nearest["e"]
+                splices_by_clip[main_talk["id"]].append((t_pos, bc["id"], ba, bb))
+
+        for tc in ordered_talk:
+            pts = sorted(splices_by_clip.get(tc["id"], []), key=lambda x: x[0])
+            cur = 0.0
+            for t_pos, bid, ba, bb in pts:
+                if t_pos > cur + 0.8:
+                    seq.append((tc["id"], cur, min(t_pos, tc["info"]["dur"])))
+                    cur = min(t_pos, tc["info"]["dur"])
+                seq.append((bid, ba, bb))
+            if cur < tc["info"]["dur"] - 0.5:
+                seq.append((tc["id"], cur, tc["info"]["dur"]))
+
+        return seq or [(c["id"], 0.0, c["info"]["dur"]) for c in clips]
 
     # ------------------------------------------------------------------ plan
     def _sanitize_plan(self, raw, clips):
@@ -603,12 +959,18 @@ class StudioEngine:
                 if c["id"] not in order:
                     order.append(c["id"])
             if not seq:
-                seq = [(cid, 0.0, clips[cid]["info"]["dur"]) for cid in order]
+                seq = self._smart_folder_sequence(clips)
             else:
                 referenced = {s[0] for s in seq}
+                prof = self._style_profile()
                 for cid in order:
                     if cid not in referenced:
-                        seq.append((cid, 0.0, clips[cid]["info"]["dur"]))
+                        c_un = clips[cid]
+                        if c_un["has_speech"]:
+                            seq.append((cid, 0.0, c_un["info"]["dur"]))
+                        else:
+                            ba, bb = c_un.get("best_window", (0.0, min(c_un["info"]["dur"], prof["broll_max"])))
+                            seq.append((cid, ba, bb))
         else:
             seq = [(0, 0.0, clips[0]["info"]["dur"])]
         plan["sequence"] = seq
@@ -629,11 +991,12 @@ class StudioEngine:
                 tot += b - a
         if not clean_shots:
             clean_shots = self._fallback_hook(clips)
+        prof = self._style_profile()
         plan["hook"] = {
             "shots": clean_shots,
             "title_top": _clean(hook.get("title_top"), maxlen=24).upper() or f"{left} {right}".strip(),
-            "title_main": _clean(hook.get("title_main"), maxlen=22).upper() or "CÓ ĐÁNG MUA?",
-            "badge": _clean(hook.get("badge"), maxlen=26).upper() or "REVIEW THỰC TẾ",
+            "title_main": _clean(hook.get("title_main"), maxlen=22).upper() or prof["default_hook_main"],
+            "badge": _clean(hook.get("badge"), maxlen=26).upper() or prof["default_badge"],
             "caption": _clean(hook.get("caption"), keep_marks=True, maxlen=90),
         }
 
@@ -666,7 +1029,7 @@ class StudioEngine:
                           "sub": _clean(d.get("sub"), maxlen=48),
                           "icon": str(d.get("icon", "star")).lower() if str(d.get("icon", "")).lower() in ICONS else "star",
                           "accent": str(d.get("accent", "red")).lower(), "chips": chips[:3]})
-        plan["cards"] = cards
+        plan["cards"] = cards[:prof["max_cards"]]
 
         # price
         pr = raw.get("price") if isinstance(raw.get("price"), dict) else None
@@ -707,7 +1070,7 @@ class StudioEngine:
         cid = clip_of(ct.get("clip_id", seq[-1][0])) if ct else None
         cst = _f(ct.get("start")) if ct else None
         plan["cta"] = {"clip": cid if cid is not None else seq[-1][0], "start": cst,
-                       "label": _clean(ct.get("label"), maxlen=30).upper() or "FOLLOW ĐỂ XEM REVIEW TIẾP",
+                       "label": _clean(ct.get("label"), maxlen=30).upper() or prof["default_cta"],
                        "sub": _clean(ct.get("sub"), maxlen=44) or "Có câu hỏi? Comment bên dưới nhé!"}
 
         # captions
@@ -741,8 +1104,9 @@ class StudioEngine:
                     best = (c["id"], s["s"], min(s["e"], s["s"] + 5.0))
         if best:
             return [best]
-        c = clips[0]
-        return [(0, min(2.0, c["info"]["dur"] * 0.1), min(c["info"]["dur"], 6.0))]
+        best_vis = max(clips, key=lambda c: float(c.get("visual_score", 0.0)))
+        ba, bb = best_vis.get("best_window", (0.0, min(best_vis["info"]["dur"], 3.5)))
+        return [(best_vis["id"], ba, min(bb, ba + 3.5))]
 
     def _offline_fill(self, plan, clips):
         """Kịch bản đồ họa khi không có Gemini: nhận diện từ khóa, demo âm thanh, và chèn B-roll."""
@@ -770,28 +1134,9 @@ class StudioEngine:
                 plan["header"]["left"], plan["header"]["right"] = "LOA", "F30"
                 plan["base_name"] = "F30"
 
-        # Ghép đa clip thông minh khi có 1 clip chính dài và 1 clip ngắn B-roll/test tính năng
+        # Ghép đa clip thông minh theo phong cách (hỗ trợ 2..N clip trong cùng 1 folder)
         if len(clips) > 1:
-            long_clips = [c for c in clips if c["info"]["dur"] >= 35.0]
-            short_clips = [c for c in clips if c["info"]["dur"] < 35.0]
-            if len(long_clips) == 1 and len(short_clips) == 1:
-                mc, sc = long_clips[0], short_clips[0]
-                stxt = " ".join(s["text"] for s in sc["segments"]).lower()
-                splice_t = None
-                topic_re = r"chống nước|kháng nước|rửa" if re.search(r"nước|rửa", stxt) else None
-                if topic_re:
-                    for s in mc["segments"]:
-                        if re.search(topic_re, s["text"].lower()):
-                            splice_t = s["e"]
-                            break
-                if splice_t is None and mc["info"]["dur"] > 30.0:
-                    splice_t = mc["info"]["dur"] * 0.45
-                if splice_t is not None:
-                    plan["sequence"] = [
-                        (mc["id"], 0.0, splice_t),
-                        (sc["id"], 0.0, sc["info"]["dur"]),
-                        (mc["id"], splice_t, mc["info"]["dur"]),
-                    ]
+            plan["sequence"] = self._smart_folder_sequence(clips)
 
         used = set()
         cards = []
@@ -824,7 +1169,7 @@ class StudioEngine:
                     plan["price"] = {"clip": c["id"], "start": s["s"], "end": min(s["e"] + 2.5, s["s"] + 6),
                                      "label": "GIÁ CHỈ KHOẢNG", "value": val, "stamp": "ĐÁNG MUA"}
         cards.sort(key=lambda d: (d["clip"], d["start"]))
-        plan["cards"] = cards[:9]
+        plan["cards"] = cards[:self._style_profile()["max_cards"]]
         if not plan["header"]["subtitle"]:
             feats = [d["title"].title() for d in cards[:3]]
             plan["header"]["subtitle"] = "  •  ".join(feats)[:56] if feats else "Trải nghiệm thực tế"
@@ -855,7 +1200,8 @@ class StudioEngine:
     # ------------------------------------------------------------------ EDL
     def _build_edl(self, clips, plan):
         F = self.F
-        pad_a = float(self.settings.get("silence_pad", 0.12))
+        prof = self._style_profile()
+        pad_a = float(prof.get("silence_pad", self.settings.get("silence_pad", 0.12)))
         pad_b = max(0.06, pad_a - 0.02)
         for c in clips:
             dur = c["info"]["dur"]
@@ -901,31 +1247,33 @@ class StudioEngine:
         self.TOTAL = acc / F
         self.HOOK_LEN = sum(s["fb"] - s["fa"] for s in segs if s["role"] == "hook") / F
 
-        # thời điểm chớp trắng / punch-in
+        # thời điểm chớp trắng / punch-in (theo phong cách: Vlog/Storytelling cắt mượt, Review/Affiliate chớp năng động)
         self.flash_times = []
-        if self.HOOK_LEN > 0:
+        if self.HOOK_LEN > 0 and prof.get("flash_on_cut", True):
             self.flash_times.append(self.HOOK_LEN)
         prev = None
         for s in segs:
             if s["role"] == "main":
-                if prev is not None and prev["clip"] != s["clip"]:
+                if prev is not None and prev["clip"] != s["clip"] and prof.get("flash_on_cut", True):
                     self.flash_times.append(s["o"] / F)
                 prev = s
         hook_shots = [s for s in segs if s["role"] == "hook"]
-        if len(hook_shots) > 1:
+        if len(hook_shots) > 1 and prof.get("flash_on_cut", True):
             self.hook_cut_times = [s["o"] / F for s in hook_shots[1:]]
         else:
             self.hook_cut_times = []
 
-        # zoom luân phiên theo nhịp (đổi tối thiểu mỗi 2.2s)
+        # zoom luân phiên theo nhịp của từng phong cách
+        zoom_alt = float(prof.get("zoom_alt", 1.07))
+        zoom_cad = float(prof.get("zoom_cadence", 2.2))
         toggle, last = 0, 0.0
         for s in segs:
             if s["role"] == "main":
                 t = s["o"] / F
-                if t - last >= 2.2:
+                if t - last >= zoom_cad:
                     toggle ^= 1
                     last = t
-                s["zoom"] = ([1.00, 1.07][toggle], last)
+                s["zoom"] = ([1.00, zoom_alt][toggle], last)
         # vùng zoom nhấn mạnh (demo âm thanh)
         self.zones = []
         for d in plan["sound_demos"]:
@@ -998,9 +1346,10 @@ class StudioEngine:
             A.ev(H0 + 0.15, T, f"{{\\an5\\move(540,372,540,350,0,300)\\fad(200,300)\\fnSegoe UI\\b1\\fs{fs_s}\\1c{WHITE}"
                                f"\\3c&H000000&\\bord2.5\\shad2\\4a&H60&}}{hd['subtitle']}", 6)
         pill = hd["pill"]
-        pw = _tw(pill, 34) + 44
-        A.ev(H0, T, f"{{\\an7\\pos({540 - pw / 2:.0f},180)\\fad(200,300)\\bord0\\shad0\\1c{RED}\\p1}}{_rr(pw, 44, 22)}", 6)
-        A.ev(H0, T, f"{{\\an5\\pos(540,202)\\fad(200,300)\\fnSegoe UI Black\\fs34\\1c{WHITE}\\bord0\\shad0\\fsp3}}{pill}", 7)
+        if pill and pill != "KHÔNG HIỆN":
+            pw = _tw(pill, 34) + 44
+            A.ev(H0, T, f"{{\\an7\\pos({540 - pw / 2:.0f},180)\\fad(200,300)\\bord0\\shad0\\1c{RED}\\p1}}{_rr(pw, 44, 22)}", 6)
+            A.ev(H0, T, f"{{\\an5\\pos(540,202)\\fad(200,300)\\fnSegoe UI Black\\fs34\\1c{WHITE}\\bord0\\shad0\\fsp3}}{pill}", 7)
 
         # ---- CTA (xác định trước để chặn đồ họa khác)
         cta = plan["cta"]
@@ -1163,49 +1512,224 @@ class StudioEngine:
             self._build_captions(A, clips, plan)
         return A
 
+    def _build_edl_from_script_shots(self, clips, raw_plan, voice_sents, total_dur):
+        """Build exact frame-accurate EDL aligned 1-to-1 with Gemini Vision's timeline_shots & AI voiceover."""
+        F = self.F
+        prof = self._style_profile()
+        nclips = len(clips)
+        target_frames = max(F, int(round(total_dur * F)))
+
+        shots = []
+        if isinstance(raw_plan, dict) and isinstance(raw_plan.get("timeline_shots"), list):
+            for sh in raw_plan["timeline_shots"]:
+                if not isinstance(sh, dict):
+                    continue
+                cid = _i(sh.get("clip_id"))
+                os_t = _f(sh.get("out_start"))
+                oe_t = _f(sh.get("out_end"))
+                if cid is not None and 0 <= cid < nclips and os_t is not None and oe_t is not None and oe_t > os_t + 0.15:
+                    shots.append((cid, max(0.0, os_t), min(total_dur, oe_t), str(sh.get("reason", ""))))
+
+        # Fallback if Gemini didn't return timeline_shots: distribute clips across sentences in clip_order
+        if not shots:
+            order = []
+            if isinstance(raw_plan, dict):
+                order = [int(x) for x in (raw_plan.get("clip_order") or []) if isinstance(x, (int, float)) and 0 <= int(x) < nclips]
+            for c in clips:
+                if c["id"] not in order:
+                    order.append(c["id"])
+            if voice_sents and len(voice_sents) >= 1:
+                for i, s in enumerate(voice_sents):
+                    cid = order[i % len(order)]
+                    os_t = float(s["s"]) if i > 0 else 0.0
+                    oe_t = float(voice_sents[i + 1]["s"]) if i + 1 < len(voice_sents) else total_dur
+                    shots.append((cid, os_t, max(os_t + 0.3, oe_t), s.get("text", "")[:30]))
+            else:
+                slot = total_dur / max(1, len(order))
+                for i, cid in enumerate(order):
+                    shots.append((cid, i * slot, (i + 1) * slot, ""))
+
+        # Ensure contiguous coverage from 0.0 to total_dur
+        shots.sort(key=lambda x: x[1])
+        clean_shots = []
+        cursor = 0.0
+        for i, (cid, os_t, oe_t, reason) in enumerate(shots):
+            s_t = cursor
+            e_t = total_dur if i == len(shots) - 1 else max(s_t + 0.25, min(total_dur, oe_t))
+            if e_t > s_t + 0.1:
+                clean_shots.append((cid, s_t, e_t, reason))
+                cursor = e_t
+        if cursor < total_dur - 0.1 and clean_shots:
+            lc, ls, _, lr = clean_shots[-1]
+            clean_shots[-1] = (lc, ls, total_dur, lr)
+
+        # Log the exact visual-to-script timeline so user sees exact order!
+        log_parts = [f"[{s_t:.1f}s-{e_t:.1f}s] {clips[cid]['name']}" + (f" ({r})" if r else "") for cid, s_t, e_t, r in clean_shots]
+        self._log("🎬 Thứ tự cảnh ghép theo lời thoại: " + " ➔ ".join(log_parts))
+
+        # Convert shots into frame segments (smoothly looping clip if shot > clip duration)
+        segs = []
+        acc_f = 0
+        for idx_sh, (cid, s_t, e_t, _) in enumerate(clean_shots):
+            c = clips[cid]
+            clip_f = max(F // 2, int(round(c["info"]["dur"] * F)))
+            want_f = (target_frames - acc_f) if idx_sh == len(clean_shots) - 1 else max(6, int(round((e_t - s_t) * F)))
+            rem = want_f
+            # Start from 0 or slight trim if clip is much longer than needed
+            base_fa = 0
+            if clip_f > want_f + F:
+                bw_a, _ = c.get("best_window", (0.0, c["info"]["dur"]))
+                base_fa = min(max(0, int(round(bw_a * F))), max(0, clip_f - want_f))
+            loop_i = 0
+            while rem > 0:
+                fa = base_fa if loop_i == 0 else 0
+                avail = max(1, clip_f - fa)
+                take = min(rem, avail)
+                segs.append({"clip": cid, "fa": fa, "fb": fa + take, "o": acc_f, "role": "main"})
+                acc_f += take
+                rem -= take
+                loop_i += 1
+
+        self.segs = segs
+        self.TOTAL = acc_f / F
+        # Hook title overlay shows cleanly at top for first 2.2s without duplicating video clips!
+        self.HOOK_LEN = min(2.2, self.TOTAL * 0.30) if self.settings.get("create_hook", True) else 0.0
+
+        self.flash_times = []
+        self.hook_cut_times = []
+        prev = None
+        for s in segs:
+            if prev is not None and prev["clip"] != s["clip"] and prof.get("flash_on_cut", True):
+                self.flash_times.append(s["o"] / F)
+            prev = s
+
+        zoom_alt = float(prof.get("zoom_alt", 1.07))
+        zoom_cad = float(prof.get("zoom_cadence", 2.2))
+        toggle, last = 0, 0.0
+        for s in segs:
+            t = s["o"] / F
+            if t - last >= zoom_cad:
+                toggle ^= 1
+                last = t
+            s["zoom"] = ([1.00, zoom_alt][toggle], last)
+        self.zones = []
+
+    def _fit_edl_to_duration(self, target_dur):
+        """Trim or loop main EDL segments so video length matches AI voiceover duration cleanly."""
+        if not self.segs or target_dur <= 1.0:
+            return
+        F = self.F
+        target_frames = max(F, int(round(target_dur * F)))
+        cur_frames = sum(s["fb"] - s["fa"] for s in self.segs)
+
+        if cur_frames > target_frames:
+            new_segs = []
+            acc = 0
+            for s in self.segs:
+                ln = s["fb"] - s["fa"]
+                if acc >= target_frames:
+                    break
+                if acc + ln <= target_frames:
+                    ns = dict(s)
+                    ns["o"] = acc
+                    new_segs.append(ns)
+                    acc += ln
+                else:
+                    take = target_frames - acc
+                    if take >= 3:
+                        ns = dict(s)
+                        ns["fb"] = ns["fa"] + take
+                        ns["o"] = acc
+                        new_segs.append(ns)
+                        acc += take
+                    break
+            self.segs = new_segs
+        elif cur_frames < target_frames:
+            pool = [s for s in self.segs if s.get("role") == "main"] or list(self.segs)
+            new_segs = [dict(s) for s in self.segs]
+            acc = cur_frames
+            idx = 0
+            while acc < target_frames and pool:
+                src = pool[idx % len(pool)]
+                ln = src["fb"] - src["fa"]
+                need = target_frames - acc
+                take = min(ln, need)
+                if take < 3:
+                    break
+                ns = dict(src)
+                ns["role"] = "main"
+                ns["fb"] = ns["fa"] + take
+                ns["o"] = acc
+                new_segs.append(ns)
+                acc += take
+                idx += 1
+            self.segs = new_segs
+
+        # Recalculate exact offsets & total duration
+        off = 0
+        for s in self.segs:
+            s["o"] = off
+            off += s["fb"] - s["fa"]
+        self.TOTAL = off / F
+
     def _build_captions(self, A, clips, plan):
         nt = self.nt
         H0 = self.HOOK_LEN
         timed = []
-        # hook
-        if H0 > 0:
-            hc = plan["hook"]["caption"]
-            if hc:
-                chunks = [c.strip() for c in hc.split("|") if c.strip()]
-            else:
-                chunks = []
-                for cid, a, b in plan["hook"]["shots"]:
-                    chunks += [ch for _, _, ch in self._word_chunks(clips[cid], a, b, plan["highlights"])]
-            if chunks:
-                L = sum(len(c.replace("*", "")) + 4 for c in chunks)
-                t = 0.05
-                for c in chunks:
-                    d = (H0 - 0.12) * (len(c.replace("*", "")) + 4) / L
-                    timed.append([t, t + d, c])
-                    t += d
 
-        if plan["captions"]:
-            for cp in plan["captions"]:
-                a, b = nt(cp["clip"], cp["start"]), nt(cp["clip"], cp["end"])
-                a = max(a, H0)
-                if b - a < 0.2:
-                    continue
-                chunks = [c.strip() for c in cp["text"].split("|") if c.strip()]
-                if not chunks:
-                    continue
-                L = sum(len(c.replace("*", "")) + 4 for c in chunks)
-                t = a
-                for c in chunks:
-                    d = (b - a) * (len(c.replace("*", "")) + 4) / L
-                    timed.append([t, t + d, c])
-                    t += d
+        # Nếu đang bật Giọng AI đọc lời thoại người dùng -> dùng phụ đề đồng bộ trực tiếp theo giọng AI
+        if getattr(self, "_ai_voice_subs", None):
+            hl_set = {str(k).lower() for k in (plan.get("highlights") or [])}
+            for sc in self._ai_voice_subs:
+                toks = []
+                for w in str(sc.get("text", "")).split():
+                    low = w.lower().strip(".,!?")
+                    if re.search(r"\d", w) or low in hl_set or PRICE_RE.search(low):
+                        toks.append(f"*{w}*")
+                    else:
+                        toks.append(w)
+                if toks:
+                    timed.append([float(sc["s"]), float(sc["e"]), " ".join(toks)])
         else:
-            for c in clips:
-                for s, e, ch in self._word_chunks(c, 0.0, c["info"]["dur"], plan["highlights"]):
-                    a, b = nt(c["id"], s), nt(c["id"], e)
+            # hook
+            if H0 > 0:
+                hc = plan["hook"]["caption"]
+                if hc:
+                    chunks = [c.strip() for c in hc.split("|") if c.strip()]
+                else:
+                    chunks = []
+                    for cid, a, b in plan["hook"]["shots"]:
+                        chunks += [ch for _, _, ch in self._word_chunks(clips[cid], a, b, plan["highlights"])]
+                if chunks:
+                    L = sum(len(c.replace("*", "")) + 4 for c in chunks)
+                    t = 0.05
+                    for c in chunks:
+                        d = (H0 - 0.12) * (len(c.replace("*", "")) + 4) / L
+                        timed.append([t, t + d, c])
+                        t += d
+
+            if plan["captions"]:
+                for cp in plan["captions"]:
+                    a, b = nt(cp["clip"], cp["start"]), nt(cp["clip"], cp["end"])
                     a = max(a, H0)
-                    if b - a >= 0.2:
-                        timed.append([a, b, ch])
+                    if b - a < 0.2:
+                        continue
+                    chunks = [c.strip() for c in cp["text"].split("|") if c.strip()]
+                    if not chunks:
+                        continue
+                    L = sum(len(c.replace("*", "")) + 4 for c in chunks)
+                    t = a
+                    for c in chunks:
+                        d = (b - a) * (len(c.replace("*", "")) + 4) / L
+                        timed.append([t, t + d, c])
+                        t += d
+            else:
+                for c in clips:
+                    for s, e, ch in self._word_chunks(c, 0.0, c["info"]["dur"], plan["highlights"]):
+                        a, b = nt(c["id"], s), nt(c["id"], e)
+                        a = max(a, H0)
+                        if b - a >= 0.2:
+                            timed.append([a, b, ch])
 
         timed.sort()
         clean = []
@@ -1275,44 +1799,61 @@ class StudioEngine:
     # ------------------------------------------------------------------ audio
     def _build_audio(self, clips, sfx, out_wav):
         enhance = bool(self.settings.get("voice_enhancement", True))
-        if enhance:
-            self._log("🎧 Xử lý giọng nói studio (lọc ồn, EQ, nén, -14 LUFS)...")
-            chain = ("highpass=f=80,afftdn=nf=-28,equalizer=f=3500:t=q:w=1.2:g=2.5,"
-                     "acompressor=threshold=-22dB:ratio=3:attack=5:release=120:makeup=2,loudnorm=I=-14:TP=-1.5:LRA=9")
-        else:
-            self._log("🎧 Giữ nguyên giọng nói gốc (đã tắt xử lý giọng studio)...")
-            chain = None
-        voices = {}
-        for c in clips:
-            if not c["info"]["has_audio"]:
-                voices[c["id"]] = None
-                continue
-            if enhance:
-                subprocess.run([self.ffmpeg, "-v", "error", "-y", "-i", c["raw_wav"], "-af", chain,
-                                "-ar", str(SR), "-ac", "2", c["voice_wav"]], check=True, creationflags=_NO_WINDOW)
-                src_wav = c["voice_wav"]
-            else:
-                src_wav = c["raw_wav"]
-            with wave.open(src_wav) as wf:
-                voices[c["id"]] = np.frombuffer(wf.readframes(wf.getnframes()), np.int16).reshape(-1, 2)
-
         spf = self.SPF
-        fade = int(0.006 * SR)
-        ramp = np.linspace(0, 1, fade, dtype=np.float32)[:, None]
-        parts = []
-        for s in self.segs:
-            need = (s["fb"] - s["fa"]) * spf
-            v = voices.get(s["clip"])
-            if v is None:
-                seg = np.zeros((need, 2), np.float32)
+        total_samples = sum((s["fb"] - s["fa"]) * spf for s in self.segs)
+
+        if getattr(self, "_ai_voice_wav", None) and os.path.exists(self._ai_voice_wav):
+            self._log("🎙️ Đang ghép giọng đọc AI (-14 LUFS) thay cho giọng gốc video...")
+            ai_clean = out_wav.replace(".wav", "_aiclean.wav")
+            chain = "highpass=f=85,equalizer=f=3200:t=q:w=1.2:g=2.2,acompressor=threshold=-18dB:ratio=3:attack=5:release=60:makeup=2,loudnorm=I=-14:TP=-1.5:LRA=9"
+            res = subprocess.run(
+                [self.ffmpeg, "-v", "error", "-y", "-i", self._ai_voice_wav, "-af", chain, "-ar", str(SR), "-ac", "2", ai_clean],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=_NO_WINDOW
+            )
+            src_ai = ai_clean if res.returncode == 0 and os.path.exists(ai_clean) else self._ai_voice_wav
+            with wave.open(src_ai, "rb") as wf:
+                av = np.frombuffer(wf.readframes(wf.getnframes()), np.int16).reshape(-1, 2).astype(np.float32) / 32768.0
+            mix = np.zeros((total_samples, 2), dtype=np.float32)
+            copy_n = min(len(av), total_samples)
+            mix[:copy_n] = av[:copy_n]
+        else:
+            if enhance:
+                self._log("🎧 Xử lý giọng nói studio (lọc ồn, EQ, nén, -14 LUFS)...")
+                chain = ("highpass=f=80,afftdn=nf=-28,equalizer=f=3500:t=q:w=1.2:g=2.5,"
+                         "acompressor=threshold=-22dB:ratio=3:attack=5:release=120:makeup=2,loudnorm=I=-14:TP=-1.5:LRA=9")
             else:
-                seg = v[s["fa"] * spf:s["fb"] * spf].astype(np.float32) / 32768.0
-                if len(seg) < need:
-                    seg = np.vstack([seg, np.zeros((need - len(seg), 2), np.float32)])
-            seg[:fade] *= ramp
-            seg[-fade:] *= ramp[::-1]
-            parts.append(seg)
-        mix = np.vstack(parts)
+                self._log("🎧 Giữ nguyên giọng nói gốc (đã tắt xử lý giọng studio)...")
+                chain = None
+            voices = {}
+            for c in clips:
+                if not c["info"]["has_audio"]:
+                    voices[c["id"]] = None
+                    continue
+                if enhance:
+                    subprocess.run([self.ffmpeg, "-v", "error", "-y", "-i", c["raw_wav"], "-af", chain,
+                                    "-ar", str(SR), "-ac", "2", c["voice_wav"]], check=True, creationflags=_NO_WINDOW)
+                    src_wav = c["voice_wav"]
+                else:
+                    src_wav = c["raw_wav"]
+                with wave.open(src_wav) as wf:
+                    voices[c["id"]] = np.frombuffer(wf.readframes(wf.getnframes()), np.int16).reshape(-1, 2)
+
+            fade = int(0.006 * SR)
+            ramp = np.linspace(0, 1, fade, dtype=np.float32)[:, None]
+            parts = []
+            for s in self.segs:
+                need = (s["fb"] - s["fa"]) * spf
+                v = voices.get(s["clip"])
+                if v is None:
+                    seg = np.zeros((need, 2), np.float32)
+                else:
+                    seg = v[s["fa"] * spf:s["fb"] * spf].astype(np.float32) / 32768.0
+                    if len(seg) < need:
+                        seg = np.vstack([seg, np.zeros((need - len(seg), 2), np.float32)])
+                seg[:fade] *= ramp
+                seg[-fade:] *= ramp[::-1]
+                parts.append(seg)
+            mix = np.vstack(parts)
 
         # nhạc nền (tuỳ chọn) có ducking
         bgm = self.settings.get("bgm_path", "")

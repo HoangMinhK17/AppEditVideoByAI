@@ -20,6 +20,7 @@ except ImportError:
 from config.settings import load_settings, save_settings
 from core.video_engine import VideoEngine
 from core.ai_gemini import GeminiClient
+from core.ai_video_generator import AIVideoGenerator
 
 
 ctk.set_appearance_mode("Dark")
@@ -28,13 +29,16 @@ ctk.set_default_color_theme("blue")
 
 def _setup_entry_context_menu(entry_widget):
     """Thêm menu chuột phải (Cắt, Sao chép, Dán) cho ô nhập liệu để dễ dàng thao tác tiếng Việt."""
-    inner = getattr(entry_widget, "_entry", entry_widget)
+    inner = getattr(entry_widget, "_entry", getattr(entry_widget, "_textbox", entry_widget))
     menu = tk.Menu(inner, tearoff=0, bg="#2b2d30", fg="#ffffff", activebackground="#3b82f6", activeforeground="#ffffff")
     menu.add_command(label="Cắt (Cut)", command=lambda: inner.event_generate("<<Cut>>"))
     menu.add_command(label="Sao chép (Copy)", command=lambda: inner.event_generate("<<Copy>>"))
     menu.add_command(label="Dán (Paste)", command=lambda: inner.event_generate("<<Paste>>"))
     menu.add_separator()
-    menu.add_command(label="Chọn tất cả (Select All)", command=lambda: inner.select_range(0, "end"))
+    if hasattr(inner, "select_range"):
+        menu.add_command(label="Chọn tất cả (Select All)", command=lambda: inner.select_range(0, "end"))
+    else:
+        menu.add_command(label="Chọn tất cả (Select All)", command=lambda: inner.tag_add("sel", "1.0", "end"))
 
     def _show_menu(event):
         try:
@@ -63,6 +67,7 @@ class AppWindow(ctk.CTk):
 
         self.settings = load_settings()
         self.input_videos = []
+        self.ai_product_images = []
         self.current_output_dir = ""
         self.is_processing = False
         self.last_rendered_video = None
@@ -115,7 +120,7 @@ class AppWindow(ctk.CTk):
 
         self.drop_label = ctk.CTkLabel(
             self.drop_frame,
-            text="📥 KÉO THẢ FOLDER HOẶC VIDEO VÀO ĐÂY\n(Hỗ trợ các định dạng .mp4, .mov, .mkv, .avi)",
+            text="📥 KÉO THẢ FOLDER, VIDEO HOẶC ẢNH SẢN PHẨM VÀO ĐÂY\n(Video: .mp4, .mov, .mkv • Ảnh AI Affiliate: .jpg, .png, .webp)",
             font=ctk.CTkFont(size=15, weight="bold"),
             text_color="#e2e8f0"
         )
@@ -173,28 +178,40 @@ class AppWindow(ctk.CTk):
         btn_browse_out.grid(row=0, column=2, padx=10, pady=8)
 
         # TABVIEW FOR PRESET OPTIONS
-        tabview = ctk.CTkTabview(left_col, fg_color="#282f3d", segmented_button_fg_color="#1e222b")
-        tabview.grid(row=3, column=0, sticky="ew", padx=12, pady=12)
+        self.tabview = ctk.CTkTabview(left_col, fg_color="#282f3d", segmented_button_fg_color="#1e222b")
+        self.tabview.grid(row=3, column=0, sticky="ew", padx=12, pady=12)
 
-        tab_format = tabview.add("🎨 Phong Cách & Studio")
-        tab_cuts = tabview.add("✂ Cắt Gọt AI")
-        tab_sub = tabview.add("💬 Phụ Đề & Âm Thanh")
-        tab_gemini = tabview.add("🤖 Gemini Pro")
+        tab_format = self.tabview.add("🎨 Phong Cách & Studio")
+        tab_cuts = self.tabview.add("✂ Cắt Gọt AI")
+        tab_sub = self.tabview.add("💬 Phụ Đề & Âm Thanh")
+        tab_gemini = self.tabview.add("🤖 Gemini Pro")
+        tab_ai_video = self.tabview.add("✨ Tạo Video AI")
 
         # --- Tab 1: Style, Studio Header & Quality ---
         tab_format.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(tab_format, text="Phong cách dựng:", font=ctk.CTkFont(weight="bold")).grid(row=0, column=0, sticky="w", padx=10, pady=6)
-        self.combo_edit_style = ctk.CTkComboBox(
-            tab_format,
-            values=[
-                "Tech Review Studio (Toàn màn hình 9:16 + Thẻ đồ họa + Hook + SFX)",
-                "Full-screen Nhanh (Cắt khoảng lặng + Phụ đề toàn màn hình)"
-            ]
-        )
-        if str(self.settings.get("edit_style", "tech_review_studio")).lower() == "fullscreen_fast":
-            self.combo_edit_style.set("Full-screen Nhanh (Cắt khoảng lặng + Phụ đề toàn màn hình)")
+        edit_style_values = [
+            "Tech Review Studio (Toàn màn hình 9:16 + Thẻ đồ họa + Hook + SFX)",
+            "Vlog Đời Thường (Nhẹ nhàng + Gần gũi + Phụ đề thanh lịch)",
+            "Affiliate Chốt Đơn TikTok (Hook sốc + Nổ giá + Nút Giỏ Hàng)",
+            "Tin Tức / Kiến Thức AI (Nhịp nhanh + Thẻ điểm nhấn nổi bật)",
+            "Kể Chuyện / Storytelling (Mạch cảm xúc + Cinematic)",
+            "Full-screen Nhanh (Cắt khoảng lặng + Phụ đề toàn màn hình)"
+        ]
+        self.combo_edit_style = ctk.CTkComboBox(tab_format, values=edit_style_values)
+        saved_es = str(self.settings.get("edit_style", "tech_review_studio")).lower()
+        if saved_es == "fullscreen_fast":
+            self.combo_edit_style.set(edit_style_values[5])
+        elif saved_es == "vlog_lifestyle":
+            self.combo_edit_style.set(edit_style_values[1])
+        elif saved_es == "affiliate_sales":
+            self.combo_edit_style.set(edit_style_values[2])
+        elif saved_es == "news_edu":
+            self.combo_edit_style.set(edit_style_values[3])
+        elif saved_es == "storytelling":
+            self.combo_edit_style.set(edit_style_values[4])
         else:
-            self.combo_edit_style.set("Tech Review Studio (Toàn màn hình 9:16 + Thẻ đồ họa + Hook + SFX)")
+            self.combo_edit_style.set(edit_style_values[0])
         self.combo_edit_style.grid(row=0, column=1, sticky="ew", padx=10, pady=6)
 
         ctk.CTkLabel(tab_format, text="Tên sản phẩm (Header):").grid(row=1, column=0, sticky="w", padx=10, pady=6)
@@ -211,7 +228,11 @@ class AppWindow(ctk.CTk):
         ctk.CTkLabel(tab_format, text="Nhãn Pill đỏ (Header):").grid(row=2, column=0, sticky="w", padx=10, pady=6)
         self.combo_pill_label = ctk.CTkComboBox(
             tab_format,
-            values=["REVIEW", "SO SÁNH", "TRẢI NGHIỆM", "UNBOX", "TEST THỰC TẾ"]
+            values=[
+                "REVIEW", "VLOG", "DAILY VLOG", "SO SÁNH", "TRẢI NGHIỆM",
+                "UNBOX", "TEST THỰC TẾ", "DEAL HOT", "MẸO HAY", "TIN NÓNG",
+                "CHIA SẺ", "KỂ CHUYỆN", "TOP LIST", "KHÔNG HIỆN"
+            ]
         )
         self.combo_pill_label.set(str(self.settings.get("pill_label", "REVIEW") or "REVIEW"))
         self.combo_pill_label.grid(row=2, column=1, sticky="ew", padx=10, pady=6)
@@ -271,6 +292,90 @@ class AppWindow(ctk.CTk):
         else:
             self.combo_quality.set("CRF 18 (Cực nét / Khuyên dùng)")
         self.combo_quality.grid(row=5, column=1, sticky="ew", padx=10, pady=6)
+
+        # --- Bối cảnh / Lời thoại để Edit video theo kịch bản + Tùy chọn Giọng AI đọc ---
+        edit_script_hdr = ctk.CTkFrame(tab_format, fg_color="transparent")
+        edit_script_hdr.grid(row=6, column=0, columnspan=2, sticky="ew", padx=10, pady=(10, 2))
+        edit_script_hdr.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            edit_script_hdr,
+            text="📝 Bối cảnh / Lời thoại video (Edit theo kịch bản này):",
+            font=ctk.CTkFont(weight="bold"),
+            text_color="#38bdf8"
+        ).grid(row=0, column=0, sticky="w")
+
+        self.btn_edit_preview_voice = ctk.CTkButton(
+            edit_script_hdr,
+            text="🔊 Nghe Thử Giọng",
+            command=self._preview_edit_ai_voice,
+            fg_color="#0ea5e9",
+            hover_color="#0284c7",
+            width=128,
+            height=26
+        )
+        self.btn_edit_preview_voice.grid(row=0, column=1, sticky="e")
+
+        self.txt_edit_script = ctk.CTkTextbox(
+            tab_format,
+            height=88,
+            fg_color="#111317",
+            text_color="#f8fafc",
+            font=("Segoe UI", 12)
+        )
+        if self.settings.get("edit_script"):
+            self.txt_edit_script.insert("1.0", str(self.settings.get("edit_script")))
+        self.txt_edit_script.grid(row=7, column=0, columnspan=2, sticky="ew", padx=10, pady=(2, 6))
+        _setup_entry_context_menu(self.txt_edit_script)
+
+        edit_voice_row = ctk.CTkFrame(tab_format, fg_color="transparent")
+        edit_voice_row.grid(row=8, column=0, columnspan=2, sticky="ew", padx=10, pady=(2, 8))
+        edit_voice_row.grid_columnconfigure(1, weight=3)
+        edit_voice_row.grid_columnconfigure(2, weight=2)
+
+        self.sw_edit_ai_voice = ctk.CTkSwitch(edit_voice_row, text="🎙️ Giọng AI đọc lời thoại")
+        if self.settings.get("edit_ai_voice_enabled", False):
+            self.sw_edit_ai_voice.select()
+        self.sw_edit_ai_voice.grid(row=0, column=0, sticky="w", padx=(0, 8))
+
+        self.combo_edit_ai_voice = ctk.CTkComboBox(
+            edit_voice_row,
+            values=[
+                "🔥 Nam TikTok Truyền Cảm (Trending)",
+                "🔥 Nam TikTok Hoạt Bát (Nhấn Nhá)",
+                "🔥 Nữ TikTok (Trending)",
+                "Nữ Hoài My - Neural AI",
+                "Nam Minh - Neural AI",
+                "Nữ Google AI (Siêu ổn định)"
+            ]
+        )
+        saved_ev = str(self.settings.get("edit_ai_voice", "tiktok:BV075_streaming"))
+        if saved_ev == "tiktok:BV421_streaming":
+            self.combo_edit_ai_voice.set("🔥 Nam TikTok Hoạt Bát (Nhấn Nhá)")
+        elif saved_ev == "tiktok:BV074_streaming":
+            self.combo_edit_ai_voice.set("🔥 Nữ TikTok (Trending)")
+        elif saved_ev == "google_vi":
+            self.combo_edit_ai_voice.set("Nữ Google AI (Siêu ổn định)")
+        elif "NamMinh" in saved_ev:
+            self.combo_edit_ai_voice.set("Nam Minh - Neural AI")
+        elif "HoaiMy" in saved_ev:
+            self.combo_edit_ai_voice.set("Nữ Hoài My - Neural AI")
+        else:
+            self.combo_edit_ai_voice.set("🔥 Nam TikTok Truyền Cảm (Trending)")
+        self.combo_edit_ai_voice.grid(row=0, column=1, sticky="ew", padx=(0, 4))
+
+        self.combo_edit_ai_rate = ctk.CTkComboBox(
+            edit_voice_row,
+            values=["Nhanh TikTok (+12%)", "Rất nhanh (+20%)", "Bình thường (+0%)"]
+        )
+        saved_er = str(self.settings.get("edit_ai_voice_rate", "+12%"))
+        if "+20" in saved_er:
+            self.combo_edit_ai_rate.set("Rất nhanh (+20%)")
+        elif "+0" in saved_er:
+            self.combo_edit_ai_rate.set("Bình thường (+0%)")
+        else:
+            self.combo_edit_ai_rate.set("Nhanh TikTok (+12%)")
+        self.combo_edit_ai_rate.grid(row=0, column=2, sticky="ew", padx=(4, 0))
 
         # --- Tab 2: Smart Cuts & Hooks ---
         tab_cuts.grid_columnconfigure(0, weight=1)
@@ -395,6 +500,242 @@ class AppWindow(ctk.CTk):
         )
         btn_get_key.pack(side="left", padx=6)
 
+        # --- Tab 5: Tạo Video AI Quảng Cáo Affiliate TikTok ---
+        tab_ai_video.grid_columnconfigure(1, weight=1)
+
+        ai_intro = ctk.CTkLabel(
+            tab_ai_video,
+            text="🔥 Ném ảnh sản phẩm + nhập lời thoại/kịch bản → AI tự động lồng giọng đọc, dựng hiệu ứng chủ đề AI, phụ đề Highlight, Price Pop & nút Giỏ Hàng Affiliate TikTok!",
+            wraplength=500,
+            justify="left",
+            text_color="#f472b6",
+            font=ctk.CTkFont(size=12, weight="bold")
+        )
+        ai_intro.grid(row=0, column=0, columnspan=2, sticky="w", padx=10, pady=(6, 8))
+
+        # Product Images Row
+        img_btn_row = ctk.CTkFrame(tab_ai_video, fg_color="transparent")
+        img_btn_row.grid(row=1, column=0, columnspan=2, sticky="ew", padx=10, pady=4)
+
+        ctk.CTkButton(
+            img_btn_row,
+            text="🖼️ Chọn Ảnh Sản Phẩm",
+            command=self._select_ai_images,
+            fg_color="#ec4899",
+            hover_color="#db2777",
+            width=165,
+            height=32
+        ).pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(
+            img_btn_row,
+            text="📂 Chọn Folder Ảnh",
+            command=self._select_ai_image_folder,
+            fg_color="#7c3aed",
+            hover_color="#6d28d9",
+            width=145,
+            height=32
+        ).pack(side="left", padx=6)
+
+        ctk.CTkButton(
+            img_btn_row,
+            text="🗑️ Xóa Ảnh",
+            command=self._clear_ai_images,
+            fg_color="#475569",
+            hover_color="#334155",
+            width=90,
+            height=32
+        ).pack(side="left", padx=6)
+
+        self.lbl_ai_images = ctk.CTkLabel(
+            tab_ai_video,
+            text="Chưa chọn ảnh sản phẩm nào (bạn có thể kéo thả trực tiếp ảnh vào cửa sổ app).",
+            font=ctk.CTkFont(size=12),
+            text_color="#94a3b8",
+            anchor="w",
+            justify="left",
+            wraplength=500
+        )
+        self.lbl_ai_images.grid(row=2, column=0, columnspan=2, sticky="ew", padx=10, pady=(2, 8))
+
+        # Product Name & Price
+        ctk.CTkLabel(tab_ai_video, text="Tên sản phẩm:", font=ctk.CTkFont(weight="bold")).grid(row=3, column=0, sticky="w", padx=10, pady=5)
+        self.entry_ai_product = ctk.CTkEntry(
+            tab_ai_video,
+            font=("Segoe UI", 13),
+            placeholder_text="VD: Tai Nghe AI Dịch Thuật M10, Máy Cạo Râu Mini..."
+        )
+        if self.settings.get("ai_product_name"):
+            self.entry_ai_product.insert(0, str(self.settings.get("ai_product_name")))
+        self.entry_ai_product.grid(row=3, column=1, sticky="ew", padx=10, pady=5)
+        _setup_entry_context_menu(self.entry_ai_product)
+
+        ctk.CTkLabel(tab_ai_video, text="Giá / Deal Sốc:").grid(row=4, column=0, sticky="w", padx=10, pady=5)
+        self.entry_ai_price = ctk.CTkEntry(
+            tab_ai_video,
+            font=("Segoe UI", 13),
+            placeholder_text="VD: CHỈ 199K, GIẢM 50%, DEAL 99K (có thể bỏ trống)"
+        )
+        if self.settings.get("ai_price_text"):
+            self.entry_ai_price.insert(0, str(self.settings.get("ai_price_text")))
+        self.entry_ai_price.grid(row=4, column=1, sticky="ew", padx=10, pady=5)
+        _setup_entry_context_menu(self.entry_ai_price)
+
+        # AI Theme
+        ctk.CTkLabel(tab_ai_video, text="Chủ đề AI:").grid(row=5, column=0, sticky="w", padx=10, pady=5)
+        ai_theme_values = [
+            "Cyber AI Tech (Neon Xanh Tím - Công nghệ tương lai)",
+            "Viral TikTok Affiliate (Đỏ Vàng Chốt Đơn Sốc)",
+            "Vlog Đời Thường Chill (Ấm Áp Nhẹ Nhàng)",
+            "Review Hài Hước GenZ (Tím Hồng Năng Động)",
+            "Luxury AI Studio (Vàng Kim Sang Trọng)",
+            "Clean Apple Tech (Tối Giản Hiện Đại)"
+        ]
+        self.combo_ai_theme = ctk.CTkComboBox(tab_ai_video, values=ai_theme_values)
+        saved_theme = str(self.settings.get("ai_theme", "cyber_ai"))
+        if saved_theme == "viral_affiliate":
+            self.combo_ai_theme.set(ai_theme_values[1])
+        elif saved_theme == "vlog_chill":
+            self.combo_ai_theme.set(ai_theme_values[2])
+        elif saved_theme == "genz_fun":
+            self.combo_ai_theme.set(ai_theme_values[3])
+        elif saved_theme == "luxury_ai":
+            self.combo_ai_theme.set(ai_theme_values[4])
+        elif saved_theme == "clean_tech":
+            self.combo_ai_theme.set(ai_theme_values[5])
+        else:
+            self.combo_ai_theme.set(ai_theme_values[0])
+        self.combo_ai_theme.grid(row=5, column=1, sticky="ew", padx=10, pady=5)
+
+        # AI Voice & Rate/Preview
+        ctk.CTkLabel(tab_ai_video, text="Giọng đọc AI:").grid(row=6, column=0, sticky="w", padx=10, pady=5)
+        voice_row = ctk.CTkFrame(tab_ai_video, fg_color="transparent")
+        voice_row.grid(row=6, column=1, sticky="ew", padx=10, pady=5)
+        voice_row.grid_columnconfigure(0, weight=4)
+        voice_row.grid_columnconfigure(1, weight=2)
+        voice_row.grid_columnconfigure(2, weight=0)
+
+        self.combo_ai_voice = ctk.CTkComboBox(
+            voice_row,
+            values=[
+                "🔥 Nam TikTok Truyền Cảm (Trending)",
+                "🔥 Nam TikTok Hoạt Bát (Nhấn Nhá)",
+                "🔥 Nữ TikTok (Trending)",
+                "Nữ Hoài My - Neural AI",
+                "Nam Minh - Neural AI",
+                "Nữ Google AI (Siêu ổn định)"
+            ]
+        )
+        saved_voice = str(self.settings.get("ai_voice", "tiktok:BV075_streaming"))
+        if saved_voice == "tiktok:BV421_streaming":
+            self.combo_ai_voice.set("🔥 Nam TikTok Hoạt Bát (Nhấn Nhá)")
+        elif saved_voice == "tiktok:BV074_streaming":
+            self.combo_ai_voice.set("🔥 Nữ TikTok (Trending)")
+        elif saved_voice == "google_vi":
+            self.combo_ai_voice.set("Nữ Google AI (Siêu ổn định)")
+        elif "NamMinh" in saved_voice:
+            self.combo_ai_voice.set("Nam Minh - Neural AI")
+        elif "HoaiMy" in saved_voice:
+            self.combo_ai_voice.set("Nữ Hoài My - Neural AI")
+        else:
+            self.combo_ai_voice.set("🔥 Nam TikTok Truyền Cảm (Trending)")
+        self.combo_ai_voice.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+
+        self.combo_ai_rate = ctk.CTkComboBox(
+            voice_row,
+            values=["Nhanh TikTok (+12%)", "Rất nhanh (+20%)", "Bình thường (+0%)"]
+        )
+        saved_rate = str(self.settings.get("ai_voice_rate", "+12%"))
+        if "+20" in saved_rate:
+            self.combo_ai_rate.set("Rất nhanh (+20%)")
+        elif "+0" in saved_rate:
+            self.combo_ai_rate.set("Bình thường (+0%)")
+        else:
+            self.combo_ai_rate.set("Nhanh TikTok (+12%)")
+        self.combo_ai_rate.grid(row=0, column=1, sticky="ew", padx=(4, 4))
+
+        self.btn_preview_voice = ctk.CTkButton(
+            voice_row,
+            text="🔊 Nghe Thử",
+            command=self._preview_ai_voice,
+            fg_color="#0ea5e9",
+            hover_color="#0284c7",
+            width=92,
+            height=28
+        )
+        self.btn_preview_voice.grid(row=0, column=2, sticky="e")
+
+        # Switches row (Voice Enable + BGM + SFX + FPS)
+        ai_opt_row = ctk.CTkFrame(tab_ai_video, fg_color="transparent")
+        ai_opt_row.grid(row=7, column=0, columnspan=2, sticky="ew", padx=10, pady=4)
+
+        self.sw_ai_voice = ctk.CTkSwitch(ai_opt_row, text="🎙️ Giọng AI đọc thoại")
+        if self.settings.get("ai_voice_enabled", True):
+            self.sw_ai_voice.select()
+        self.sw_ai_voice.pack(side="left", padx=(0, 12))
+
+        self.sw_ai_bgm = ctk.CTkSwitch(ai_opt_row, text="Nhạc nền BGM")
+        if self.settings.get("ai_bgm", True):
+            self.sw_ai_bgm.select()
+        self.sw_ai_bgm.pack(side="left", padx=(0, 12))
+
+        self.sw_ai_sfx = ctk.CTkSwitch(ai_opt_row, text="SFX")
+        if self.settings.get("ai_sfx", True):
+            self.sw_ai_sfx.select()
+        self.sw_ai_sfx.pack(side="left", padx=(0, 10))
+
+        self.combo_ai_fps = ctk.CTkComboBox(ai_opt_row, values=["30 FPS (Nhanh)", "60 FPS (Mượt)"], width=122)
+        if int(self.settings.get("ai_fps", 30)) == 60:
+            self.combo_ai_fps.set("60 FPS (Mượt)")
+        else:
+            self.combo_ai_fps.set("30 FPS (Nhanh)")
+        self.combo_ai_fps.pack(side="right")
+
+        # Script header + Gemini Auto-Write button
+        script_hdr = ctk.CTkFrame(tab_ai_video, fg_color="transparent")
+        script_hdr.grid(row=8, column=0, columnspan=2, sticky="ew", padx=10, pady=(6, 2))
+        script_hdr.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            script_hdr,
+            text="📝 Lời thoại / Kịch bản bán hàng Affiliate:",
+            font=ctk.CTkFont(weight="bold")
+        ).grid(row=0, column=0, sticky="w")
+
+        self.btn_ai_write_script = ctk.CTkButton(
+            script_hdr,
+            text="✨ AI Viết Kịch Bản Chốt Đơn",
+            command=self._ai_generate_script,
+            fg_color="#0284c7",
+            hover_color="#0369a1",
+            width=195,
+            height=28
+        )
+        self.btn_ai_write_script.grid(row=0, column=1, sticky="e")
+
+        self.txt_ai_script = ctk.CTkTextbox(
+            tab_ai_video,
+            height=130,
+            fg_color="#111317",
+            text_color="#f8fafc",
+            font=("Segoe UI", 13)
+        )
+        self.txt_ai_script.grid(row=9, column=0, columnspan=2, sticky="ew", padx=10, pady=(2, 8))
+        _setup_entry_context_menu(self.txt_ai_script)
+
+        # Dedicated Generate AI Video Button
+        self.btn_gen_ai_video = ctk.CTkButton(
+            tab_ai_video,
+            text="🎬 TẠO VIDEO AI QUẢNG CÁO TIKTOK AFFILIATE",
+            command=self._start_ai_video_process,
+            font=ctk.CTkFont(size=15, weight="bold"),
+            fg_color="#ec4899",
+            hover_color="#db2777",
+            height=44,
+            corner_radius=8
+        )
+        self.btn_gen_ai_video.grid(row=10, column=0, columnspan=2, sticky="ew", padx=10, pady=(4, 10))
+
         # RIGHT COLUMN: Progress & Console Log
         right_col = ctk.CTkFrame(main_frame, fg_color="#1e222b", corner_radius=12)
         right_col.grid(row=0, column=1, sticky="nsew", padx=(8, 0), pady=0)
@@ -480,25 +821,43 @@ class AppWindow(ctk.CTk):
     def _handle_input_paths(self, paths):
         try:
             valid_videos = []
+            valid_images = []
             video_exts = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
+            image_exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
             for raw_p in paths:
                 p = os.path.normpath(str(raw_p).strip().strip('"').strip("'"))
                 if os.path.isdir(p):
-                    # Search all videos in folder, skipping output and temp subfolders
                     for root, dirs, files in os.walk(p):
-                        dirs[:] = [d for d in dirs if d.lower() not in {"output", "_temp_work", ".git", "cache"}]
+                        dirs[:] = [d for d in dirs if d.lower() not in {"output", "_temp_work", "_temp_ai_affiliate", ".git", "cache"}]
                         for f in files:
                             ext = os.path.splitext(f)[1].lower()
                             f_lower = f.lower()
-                            is_old_render = any(marker in f_lower for marker in ["_edited_", "_merged", "_review_tiktok", "spliced_video", "norm_clip_"])
+                            is_old_render = any(marker in f_lower for marker in ["_edited_", "_merged", "_review_tiktok", "spliced_video", "norm_clip_", "_ai_affiliate_"])
                             if ext in video_exts and not f.startswith("._") and not f.startswith("~") and not is_old_render:
                                 valid_videos.append(os.path.join(root, f))
-                elif os.path.isfile(p) and os.path.splitext(p)[1].lower() in video_exts:
-                    valid_videos.append(p)
+                            elif ext in image_exts and not f.startswith("._") and not f.startswith("~"):
+                                valid_images.append(os.path.join(root, f))
+                elif os.path.isfile(p):
+                    ext = os.path.splitext(p)[1].lower()
+                    if ext in video_exts:
+                        valid_videos.append(p)
+                    elif ext in image_exts:
+                        valid_images.append(p)
+
+            # Route to AI Affiliate tab if user dropped images (or is on AI tab with image folder)
+            on_ai_tab = (self.tabview.get() == "✨ Tạo Video AI")
+            if valid_images and (not valid_videos or on_ai_tab):
+                self._handle_ai_image_paths(valid_images)
+                self.tabview.set("✨ Tạo Video AI")
+                return
 
             if not valid_videos:
-                messagebox.showwarning("Thông báo", "Không tìm thấy file video hợp lệ (.mp4, .mov, .mkv) trong vị trí đã chọn!", parent=self)
+                messagebox.showwarning(
+                    "Thông báo",
+                    "Không tìm thấy file video (.mp4, .mov, .mkv) hoặc ảnh sản phẩm (.jpg, .png, .webp) hợp lệ!",
+                    parent=self
+                )
                 return
 
             def _natural_sort_key(s):
@@ -520,6 +879,246 @@ class AppWindow(ctk.CTk):
         except Exception as e:
             self._log(f"❌ Lỗi khi chọn file: {e}")
             messagebox.showerror("Lỗi", f"Không thể nạp file/folder: {e}", parent=self)
+
+    def _handle_ai_image_paths(self, img_paths):
+        def _natural_sort_key(s):
+            return [int(text) if text.isdigit() else text.lower() for text in re.split(r'(\d+)', os.path.basename(s))]
+
+        merged = list(dict.fromkeys(self.ai_product_images + img_paths))
+        self.ai_product_images = sorted(merged, key=_natural_sort_key)
+        if not self.ai_product_images:
+            return
+
+        if not self.out_entry.get().strip():
+            first_dir = os.path.dirname(self.ai_product_images[0])
+            self.current_output_dir = os.path.join(first_dir, "output")
+            self.out_entry.delete(0, "end")
+            self.out_entry.insert(0, self.current_output_dir)
+
+        names = [os.path.basename(p) for p in self.ai_product_images]
+        preview = f"✅ Đã nạp {len(names)} ảnh sản phẩm: " + ", ".join(names[:4])
+        if len(names) > 4:
+            preview += f" (+{len(names) - 4} ảnh)"
+        self.lbl_ai_images.configure(text=preview, text_color="#4ade80")
+        self._log(f"🖼️ Đã nạp {len(names)} ảnh sản phẩm cho tab Tạo Video AI: {', '.join(names[:6])}")
+
+    def _select_ai_images(self):
+        files = filedialog.askopenfilenames(
+            title="Chọn ảnh sản phẩm để tạo Video AI Affiliate",
+            filetypes=[("Image Files", "*.jpg *.jpeg *.png *.webp *.bmp"), ("All Files", "*.*")],
+            parent=self
+        )
+        if files:
+            self._handle_ai_image_paths(list(files))
+
+    def _select_ai_image_folder(self):
+        folder = filedialog.askdirectory(title="Chọn thư mục chứa ảnh sản phẩm", parent=self)
+        if not folder:
+            return
+        image_exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+        found = []
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = [d for d in dirs if d.lower() not in {"output", "_temp_work", "_temp_ai_affiliate", ".git"}]
+            for f in files:
+                if os.path.splitext(f)[1].lower() in image_exts and not f.startswith("._"):
+                    found.append(os.path.join(root, f))
+        if not found:
+            messagebox.showwarning("Thông báo", "Không tìm thấy file ảnh (.jpg, .png, .webp) nào trong thư mục đã chọn!", parent=self)
+            return
+        self._handle_ai_image_paths(found)
+
+    def _clear_ai_images(self):
+        self.ai_product_images = []
+        self.lbl_ai_images.configure(
+            text="Chưa chọn ảnh sản phẩm nào (bạn có thể kéo thả trực tiếp ảnh vào cửa sổ app).",
+            text_color="#94a3b8"
+        )
+        self._log("🗑️ Đã xóa danh sách ảnh sản phẩm.")
+
+    def _get_ai_theme_key(self):
+        val = self.combo_ai_theme.get()
+        if "Viral" in val:
+            return "viral_affiliate"
+        if "Vlog" in val:
+            return "vlog_chill"
+        if "GenZ" in val or "Hài" in val:
+            return "genz_fun"
+        if "Luxury" in val:
+            return "luxury_ai"
+        if "Clean" in val:
+            return "clean_tech"
+        return "cyber_ai"
+
+    def _ai_generate_script(self):
+        prod = self.entry_ai_product.get().strip()
+        raw_notes = self.txt_ai_script.get("1.0", "end").strip()
+        price = self.entry_ai_price.get().strip()
+        theme = self.combo_ai_theme.get().strip()
+
+        if not prod and not raw_notes:
+            messagebox.showwarning(
+                "Thiếu thông tin",
+                "Vui lòng nhập Tên sản phẩm hoặc vài dòng ý tưởng vào ô lời thoại để AI viết kịch bản chốt đơn!",
+                parent=self
+            )
+            return
+
+        self.btn_ai_write_script.configure(state="disabled", text="⏳ AI đang viết...")
+        self._log(f"✨ Đang nhờ Gemini AI viết kịch bản Affiliate TikTok cho: {prod or 'sản phẩm'}...")
+
+        def _worker():
+            try:
+                client = GeminiClient(
+                    self.entry_gemini_key.get().strip(),
+                    self.combo_gemini_model.get().strip()
+                )
+                script = client.generate_affiliate_script(
+                    product_name=prod,
+                    raw_notes=raw_notes,
+                    price_text=price,
+                    theme=theme
+                )
+                self.after(0, self._on_ai_script_ready, script)
+            except Exception as e:
+                self.after(0, self._on_ai_script_error, str(e))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_ai_script_ready(self, script_text):
+        self.btn_ai_write_script.configure(state="normal", text="✨ AI Viết Kịch Bản Chốt Đơn")
+        self.txt_ai_script.delete("1.0", "end")
+        self.txt_ai_script.insert("1.0", script_text)
+        self._log("✅ AI đã viết xong kịch bản bán hàng TikTok Affiliate! Bạn có thể chỉnh sửa rồi bấm Tạo Video AI.")
+
+    def _on_ai_script_error(self, err):
+        self.btn_ai_write_script.configure(state="normal", text="✨ AI Viết Kịch Bản Chốt Đơn")
+        self._log(f"❌ Lỗi khi viết kịch bản AI: {err}")
+        messagebox.showerror("Lỗi AI", f"Không thể tạo kịch bản:\n{err}", parent=self)
+
+    @staticmethod
+    def _map_voice_label(voice_choice):
+        if "Hoạt Bát" in voice_choice:
+            return "tiktok:BV421_streaming"
+        if "Nữ TikTok" in voice_choice:
+            return "tiktok:BV074_streaming"
+        if "Nam TikTok" in voice_choice:
+            return "tiktok:BV075_streaming"
+        if "Google" in voice_choice:
+            return "google_vi"
+        if "Nam Minh" in voice_choice:
+            return "vi-VN-NamMinhNeural"
+        return "vi-VN-HoaiMyNeural"
+
+    def _resolve_ai_voice_id(self):
+        return self._map_voice_label(self.combo_ai_voice.get())
+
+    def _preview_ai_voice(self):
+        voice_id = self._resolve_ai_voice_id()
+        rate_choice = self.combo_ai_rate.get()
+        rate_str = "+20%" if "+20" in rate_choice else ("+0%" if "+0" in rate_choice else "+12%")
+        sample = self.txt_ai_script.get("1.0", "end").strip()
+        if not sample:
+            prod = self.entry_ai_product.get().strip() or "siêu phẩm công nghệ AI"
+            sample = f"Khoan đã, đừng lướt qua {prod} đang gây sốt TikTok hôm nay! Bấm ngay giỏ hàng góc trái nhé!"
+
+        self.btn_preview_voice.configure(state="disabled", text="⏳ Đang tạo...")
+        self._log(f"🔊 Đang tạo bản nghe thử giọng AI ({self.combo_ai_voice.get()})...")
+
+        def _worker():
+            try:
+                import tempfile
+                tmp_wav = os.path.join(tempfile.gettempdir(), "auto_video_ai_voice_preview.wav")
+                gen = AIVideoGenerator(self.settings, log_callback=lambda m: self.after(0, self._log, m))
+                res = gen.preview_voice(sample, tmp_wav, voice_id=voice_id, rate_str=rate_str)
+                self.after(0, self._on_preview_voice_done, res)
+            except Exception as e:
+                self.after(0, self._on_preview_voice_done, None, str(e))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_preview_voice_done(self, wav_path, err=None):
+        self.btn_preview_voice.configure(state="normal", text="🔊 Nghe Thử")
+        if wav_path and os.path.exists(wav_path):
+            self._log("✅ Đang phát giọng đọc AI mẫu...")
+            try:
+                import winsound
+                winsound.PlaySound(wav_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+            except Exception:
+                os.startfile(wav_path)
+        else:
+            msg = err or "Không thể tạo giọng đọc AI. Vui lòng kiểm tra kết nối Internet!"
+            self._log(f"❌ Lỗi nghe thử giọng: {msg}")
+            messagebox.showwarning("Nghe thử giọng", msg, parent=self)
+
+    def _start_ai_video_process(self):
+        if self.is_processing:
+            return
+        if not self.ai_product_images:
+            messagebox.showwarning("Chưa có ảnh sản phẩm", "Vui lòng kéo thả hoặc chọn ít nhất 1 ảnh sản phẩm!", parent=self)
+            return
+        script_text = self.txt_ai_script.get("1.0", "end").strip()
+        if not script_text:
+            messagebox.showwarning(
+                "Chưa có lời thoại",
+                "Vui lòng nhập lời thoại/kịch bản bán hàng, hoặc bấm nút '✨ AI Viết Kịch Bản Chốt Đơn' để AI tự tạo!",
+                parent=self
+            )
+            return
+
+        output_dir = self.out_entry.get().strip()
+        if not output_dir:
+            output_dir = os.path.join(os.path.dirname(self.ai_product_images[0]), "output")
+        self.current_output_dir = output_dir
+
+        voice_id = self._resolve_ai_voice_id()
+
+        rate_choice = self.combo_ai_rate.get()
+        rate_str = "+20%" if "+20" in rate_choice else ("+0%" if "+0" in rate_choice else "+12%")
+
+        ai_fps = 60 if "60" in self.combo_ai_fps.get() else 30
+
+        ai_settings = dict(self.settings)
+        ai_settings.update({
+            "gemini_api_key": self.entry_gemini_key.get().strip(),
+            "gemini_model": self.combo_gemini_model.get().strip(),
+            "ai_product_name": self.entry_ai_product.get().strip(),
+            "ai_price_text": self.entry_ai_price.get().strip(),
+            "ai_theme": self._get_ai_theme_key(),
+            "ai_voice_enabled": bool(self.sw_ai_voice.get()),
+            "ai_voice": voice_id,
+            "ai_voice_rate": rate_str,
+            "ai_fps": ai_fps,
+            "ai_bgm": bool(self.sw_ai_bgm.get()),
+            "ai_sfx": bool(self.sw_ai_sfx.get()),
+        })
+        self.settings = dict(ai_settings)
+        save_settings(ai_settings)
+
+        self.is_processing = True
+        self.btn_start.configure(state="disabled", text="⏳ ĐANG TẠO VIDEO AI...")
+        self.btn_gen_ai_video.configure(state="disabled", text="⏳ ĐANG TẠO VIDEO AI QUẢNG CÁO...")
+        self.btn_open_folder.configure(state="disabled")
+        self.btn_play_video.configure(state="disabled")
+        self.prog_bar.set(0.0)
+
+        threading.Thread(
+            target=self._run_ai_video_worker,
+            args=(list(self.ai_product_images), script_text, output_dir, ai_settings),
+            daemon=True
+        ).start()
+
+    def _run_ai_video_worker(self, image_paths, script_text, output_dir, settings):
+        try:
+            gen = AIVideoGenerator(
+                settings=settings,
+                progress_callback=lambda pct: self.after(0, self._update_progress, pct),
+                log_callback=lambda msg: self.after(0, self._log, msg)
+            )
+            result_video = gen.generate_video(image_paths, script_text, output_dir)
+            self.last_rendered_video = result_video
+            self.after(0, self._on_finish_success, result_video)
+        except Exception as e:
+            self.after(0, self._on_finish_error, str(e))
 
     def _select_folder(self):
         folder = filedialog.askdirectory(title="Chọn thư mục chứa video cần edit", parent=self)
@@ -567,8 +1166,54 @@ class AppWindow(ctk.CTk):
             messagebox.showerror("Thất bại", msg)
             self._log(f"❌ {msg}")
 
+    def _resolve_edit_ai_voice_id(self):
+        return self._map_voice_label(self.combo_edit_ai_voice.get())
+
+    def _preview_edit_ai_voice(self):
+        voice_id = self._resolve_edit_ai_voice_id()
+        rate_choice = self.combo_edit_ai_rate.get()
+        rate_str = "+20%" if "+20" in rate_choice else ("+0%" if "+0" in rate_choice else "+12%")
+        sample = self.txt_edit_script.get("1.0", "end").strip()
+        if not sample:
+            prod = self.entry_product_name.get().strip() or "sản phẩm công nghệ"
+            sample = f"Xin chào mọi người, hôm nay mình sẽ review nhanh {prod} theo đúng kịch bản bạn nhập nhé!"
+
+        self.btn_edit_preview_voice.configure(state="disabled", text="⏳ Đang tạo...")
+        self._log(f"🔊 Đang tạo bản nghe thử giọng AI ({self.combo_edit_ai_voice.get()})...")
+
+        def _worker():
+            try:
+                import tempfile
+                tmp_wav = os.path.join(tempfile.gettempdir(), "auto_video_edit_voice_preview.wav")
+                gen = AIVideoGenerator(self.settings, log_callback=lambda m: self.after(0, self._log, m))
+                res = gen.preview_voice(sample, tmp_wav, voice_id=voice_id, rate_str=rate_str)
+                self.after(0, self._on_edit_preview_voice_done, res)
+            except Exception as e:
+                self.after(0, self._on_edit_preview_voice_done, None, str(e))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_edit_preview_voice_done(self, wav_path, err=None):
+        self.btn_edit_preview_voice.configure(state="normal", text="🔊 Nghe Thử Giọng")
+        if wav_path and os.path.exists(wav_path):
+            self._log("✅ Đang phát giọng đọc AI mẫu...")
+            try:
+                import winsound
+                winsound.PlaySound(wav_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+            except Exception:
+                os.startfile(wav_path)
+        else:
+            msg = err or "Không thể tạo giọng đọc AI. Vui lòng kiểm tra kết nối Internet!"
+            self._log(f"❌ Lỗi nghe thử giọng: {msg}")
+            messagebox.showwarning("Nghe thử giọng", msg, parent=self)
+
     def _start_process(self):
         if self.is_processing:
+            return
+
+        # If user is currently on the AI Video tab and clicks the main Start button, run AI Video generator
+        if self.tabview.get() == "✨ Tạo Video AI":
+            self._start_ai_video_process()
             return
 
         if not self.input_videos:
@@ -582,7 +1227,18 @@ class AppWindow(ctk.CTk):
 
         # Gather user options
         style_choice = self.combo_edit_style.get()
-        edit_style = "fullscreen_fast" if "Full-screen" in style_choice else "tech_review_studio"
+        if "Full-screen" in style_choice:
+            edit_style = "fullscreen_fast"
+        elif "Vlog" in style_choice:
+            edit_style = "vlog_lifestyle"
+        elif "Affiliate" in style_choice:
+            edit_style = "affiliate_sales"
+        elif "Tin Tức" in style_choice or "Kiến Thức" in style_choice:
+            edit_style = "news_edu"
+        elif "Kể Chuyện" in style_choice or "Storytelling" in style_choice:
+            edit_style = "storytelling"
+        else:
+            edit_style = "tech_review_studio"
 
         ar_choice = self.combo_aspect.get()
         aspect_ratio = "9:16"
@@ -614,13 +1270,24 @@ class AppWindow(ctk.CTk):
         elif "Tối giản" in sub_choice:
             sub_style = "minimal_vlog"
 
-        current_settings = {
+        edit_script_text = self.txt_edit_script.get("1.0", "end").strip()
+        edit_ai_voice_enabled = bool(self.sw_edit_ai_voice.get())
+        edit_ai_voice_id = self._resolve_edit_ai_voice_id()
+        er_choice = self.combo_edit_ai_rate.get()
+        edit_ai_rate = "+20%" if "+20" in er_choice else ("+0%" if "+0" in er_choice else "+12%")
+
+        current_settings = dict(self.settings)
+        current_settings.update({
             "gemini_api_key": self.entry_gemini_key.get().strip(),
             "gemini_model": self.combo_gemini_model.get().strip(),
             "enable_gemini": True,
             "edit_style": edit_style,
             "product_name": self.entry_product_name.get().strip(),
             "pill_label": self.combo_pill_label.get().strip() or "REVIEW",
+            "edit_script": edit_script_text,
+            "edit_ai_voice_enabled": edit_ai_voice_enabled,
+            "edit_ai_voice": edit_ai_voice_id,
+            "edit_ai_voice_rate": edit_ai_rate,
             "studio_fps": fps_val,
             "studio_sfx": bool(self.sw_sfx.get()),
             "studio_bgm": bool(self.sw_bgm.get()),
@@ -649,7 +1316,7 @@ class AppWindow(ctk.CTk):
             "hw_decode": self.settings.get("hw_decode", True),
             "cpu_preset": self.settings.get("cpu_preset", "veryfast"),
             "whisper_device": self.settings.get("whisper_device", "auto")
-        }
+        })
         self.settings = dict(current_settings)
         save_settings(current_settings)
 
@@ -661,7 +1328,8 @@ class AppWindow(ctk.CTk):
             f"Hook={_yn(current_settings['create_hook'])} | "
             f"Zoom={_yn(current_settings['dynamic_zoom'])} | "
             f"Phụ đề={_yn(current_settings['generate_subtitles'])} | "
-            f"Giọng Studio={_yn(current_settings['voice_enhancement'])} | "
+            f"Giọng AI đọc={_yn(edit_ai_voice_enabled)} | "
+            f"Kịch bản nhập={'CÓ' if edit_script_text else 'KHÔNG'} | "
             f"SFX={_yn(current_settings['studio_sfx'])} | "
             f"Nhạc nền={_yn(current_settings['studio_bgm'])}"
         )
@@ -701,6 +1369,7 @@ class AppWindow(ctk.CTk):
     def _on_finish_success(self, result_video):
         self.is_processing = False
         self.btn_start.configure(state="normal", text="🚀 BẮT ĐẦU TIẾN HÀNH EDIT")
+        self.btn_gen_ai_video.configure(state="normal", text="🎬 TẠO VIDEO AI QUẢNG CÁO TIKTOK AFFILIATE")
         self.btn_open_folder.configure(state="normal")
         self.btn_play_video.configure(state="normal")
         self._log(f"✅ Hoàn thành xuất sắc: {os.path.basename(result_video)}")
@@ -709,6 +1378,7 @@ class AppWindow(ctk.CTk):
     def _on_finish_error(self, err_msg):
         self.is_processing = False
         self.btn_start.configure(state="normal", text="🚀 BẮT ĐẦU TIẾN HÀNH EDIT")
+        self.btn_gen_ai_video.configure(state="normal", text="🎬 TẠO VIDEO AI QUẢNG CÁO TIKTOK AFFILIATE")
         self._log(f"❌ XẢY RA LỖI: {err_msg}")
         messagebox.showerror("Lỗi Quá Trình Edit", f"Đã có lỗi xảy ra:\n{err_msg}")
 

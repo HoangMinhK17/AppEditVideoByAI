@@ -23,6 +23,12 @@ DEFAULT_SETTINGS = {
     "studio_silence_db": -35.0,
     "studio_silence_min": 0.35,
 
+    # Script / Context-Guided Video Editing + Optional AI Voiceover
+    "edit_script": "",
+    "edit_ai_voice_enabled": False,
+    "edit_ai_voice": "tiktok:BV075_streaming",
+    "edit_ai_voice_rate": "+12%",
+
     # Video Layout & Framing
     "aspect_ratio": "9:16",  # "9:16" (TikTok/Shorts), "16:9" (YouTube), "1:1" (Square), "original"
     "target_fps": 60,
@@ -56,6 +62,17 @@ DEFAULT_SETTINGS = {
     "bgm_enabled": False,
     "bgm_path": os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "bgm", "chill_tech.wav"),
     "bgm_volume": 0.14,  # Background music volume relative to voice
+
+    # AI Affiliate Video Generator
+    "ai_product_name": "",
+    "ai_price_text": "",
+    "ai_theme": "cyber_ai",
+    "ai_voice_enabled": True,
+    "ai_voice": "tiktok:BV075_streaming",
+    "ai_voice_rate": "+12%",
+    "ai_fps": 30,
+    "ai_bgm": True,
+    "ai_sfx": True,
 
     # Output
     "custom_output_dir": ""

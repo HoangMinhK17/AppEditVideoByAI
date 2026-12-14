@@ -29,6 +29,7 @@
 - **Phụ đề Pop-up chuẩn TikTok:** Font `Segoe UI Black` chữ trắng viền đen sắc nét, tự động tô vàng (`#FFD60A`) từ khóa quan trọng, số liệu và giá tiền.
 - **Âm thanh phòng thu (`-14 LUFS`) + SFX tự động:** Lọc tạp âm (`afftdn`), tăng độ sáng giọng nói (EQ `3.5kHz`), nén dải động và tự chèn 5 hiệu ứng SFX (`Whoosh`, `Pop`, `Ding`, `Tick`, `Boom`) đồng bộ từng khung hình.
 - **Tối ưu tăng tốc phần cứng:** Tự động phát hiện và sử dụng GPU encoder (`NVIDIA NVENC` / `Intel QSV` / `AMD AMF`) và GPU `CUDA` cho Whisper (tự động chuyển sang CPU nếu máy không có GPU rời).
+- **✨ Tạo Video AI Quảng Cáo Affiliate TikTok (Mới):** Chỉ cần ném ảnh sản phẩm + nhập lời thoại/kịch bản (hoặc để Gemini AI tự viết kịch bản chốt đơn), phần mềm tự động lồng giọng đọc AI tiếng Việt (`Hoài My` / `Nam Minh`), dựng hoạt ảnh sản phẩm theo 4 chủ đề AI (`Cyber AI Tech`, `Viral TikTok Affiliate`, `Luxury AI Studio`, `Clean Apple Tech`), chèn thẻ tính năng, hiệu ứng **Nổ giá (Price Pop)** và nút **🛒 BẤM GIỎ HÀNG GÓC TRÁI ↙**.
 
 ---
 
@@ -45,7 +46,7 @@
 Mở **Command Prompt** hoặc **PowerShell** tại thư mục dự án (`e:\app`) và chạy lệnh sau:
 
 ```bash
-pip install customtkinter windnd requests numpy opencv-python pillow imageio-ffmpeg faster-whisper
+pip install customtkinter windnd requests numpy opencv-python pillow imageio-ffmpeg faster-whisper edge-tts
 ```
 
 > **Lưu ý:**
@@ -105,10 +106,12 @@ Bạn có thể mở phần mềm theo 1 trong 3 cách:
 | :--- | :--- |
 | **Phong cách dựng** | Chọn **Tech Review Studio** (đầy đủ đồ họa, thẻ kính, hook, SFX) hoặc **Full-screen Nhanh** (cắt lặng + phụ đề nhanh). |
 | **Tên sản phẩm (Header)** | Tên hiển thị nổi bật trên Header. **Bỏ trống** để AI tự nhận diện từ lời nói, hoặc tự nhập (VD: `SID 215`, `EROC MINI`). |
-| **Nhãn Pill đỏ (Header)** | Chọn nhãn phân loại nội dung: `REVIEW`, `SO SÁNH`, `TRẢI NGHIỆM`, `UNBOX`, `TEST THỰC TẾ`. |
+| **Nhãn Pill đỏ (Header)** | Chọn nhãn phân loại nội dung: `REVIEW`, `VLOG`, `SO SÁNH`, `TRẢI NGHIỆM`, `UNBOX`, `TEST THỰC TẾ`. |
 | **Trọng tâm khung dọc** | Điều chỉnh vị trí lấy nét dọc: `cy=0.56` (mặc định, tập trung sản phẩm & bàn tay, loại bỏ mép bàn phím trên), `cy=0.60` (thấp hơn) hoặc `cy=0.50` (chính giữa). |
 | **Tỉ lệ & FPS** | Tỉ lệ `9:16` (TikTok/Shorts), `16:9` (YouTube), `1:1` (Vuông), `Gốc`. Tốc độ khung hình `60 FPS` (mượt chuẩn mẫu) hoặc `30 FPS` (render nhanh hơn). |
 | **Chất lượng xuất** | `CRF 18` (Cực nét — khuyên dùng), `CRF 21` (Tiêu chuẩn), `CRF 24` (File nhẹ). |
+| **Bối cảnh / Lời thoại video** | Nhập bối cảnh hoặc lời thoại kịch bản để AI ưu tiên cắt ghép, chọn Hook, tạo thẻ đồ họa, phụ đề và SEO bám sát 100% nội dung bạn muốn. |
+| **🎙️ Giọng AI đọc lời thoại** | Bật để AI tự lồng giọng đọc tiếng Việt (`Hoài My`, `Nam Minh`, `Google AI`) theo lời thoại đã nhập và tự căn chỉnh thời lượng video + phụ đề khớp từng câu (có nút **🔊 Nghe Thử Giọng**). Tắt nếu muốn giữ giọng gốc của video. |
 
 ### 2. Tab `✂ Cắt Gọt AI`
 - **Tự động khử khoảng lặng & cắt câu nói vấp/lặp:** Bật để video có tiết tấu nhanh, cuốn hút chuẩn video ngắn.
@@ -128,6 +131,14 @@ Bạn có thể mở phần mềm theo 1 trong 3 cách:
 ### 4. Tab `🤖 Gemini Pro`
 - Cho phép chọn mô hình Gemini (`Gemini 3.5 Flash-Lite`, `Gemini 3.8 Flash`, `Gemini 4 Argon`) qua **Google API Key** cá nhân hoặc chế độ **Antigravity Linked**.
 - Tự động fallback sang mô hình khả dụng khác nếu mô hình chính bị giới hạn quota.
+
+### 5. Tab `✨ Tạo Video AI` (Quảng Cáo Affiliate TikTok)
+Dành riêng cho làm video bán hàng **TikTok Affiliate** từ ảnh sản phẩm (không cần quay video):
+1. **Nạp ảnh sản phẩm:** Kéo thả trực tiếp ảnh (`.jpg`, `.png`, `.webp`) vào cửa sổ app hoặc bấm **🖼️ Chọn Ảnh Sản Phẩm** / **📂 Chọn Folder Ảnh**.
+2. **Nhập thông tin sản phẩm:** Điền **Tên sản phẩm**, **Giá / Deal Sốc** (VD: `CHỈ 199K`, `GIẢM 50%`) và chọn 1 trong 4 **Chủ đề AI** (`Cyber AI Tech`, `Viral TikTok Affiliate`, `Luxury AI Studio`, `Clean Apple Tech`).
+3. **Chọn Giọng đọc AI & Nhịp điệu:** Bật/tắt **🎙️ Giọng AI đọc thoại**, chọn giọng `Nữ Hoài My - Neural AI`, `Nam Minh - Neural AI` hoặc `Nữ Google AI (Siêu ổn định)`, bấm **🔊 Nghe Thử** để nghe trước, chỉnh tốc độ đọc (`+12%`, `+20%`, `+0%`), tuỳ chọn nhạc nền BGM & SFX.
+4. **Nhập lời thoại hoặc bấm `✨ AI Viết Kịch Bản Chốt Đơn`:** Bạn có thể dán sẵn lời thoại bán hàng hoặc chỉ nhập tên sản phẩm/ý tưởng rồi để Gemini AI tự viết kịch bản chốt đơn cuốn hút.
+5. **Bấm `🎬 TẠO VIDEO AI QUẢNG CÁO TIKTOK AFFILIATE`:** Phần mềm tự xuất video `*_AI_affiliate_*.mp4` (9:16) kèm file `TIKTOK_AFFILIATE_SEO_*.md`.
 
 ---
 
