@@ -74,8 +74,11 @@ DEFAULT_SETTINGS = {
     "ai_bgm": True,
     "ai_sfx": True,
 
-    # Output
-    "custom_output_dir": ""
+    # Output & Google Drive Sync
+    "custom_output_dir": "",
+    "gdrive_sync_enabled": False,
+    "gdrive_sync_dir": "",
+    "gdrive_input_dir": ""
 }
 
 

@@ -4,6 +4,7 @@
 import os
 import sys
 import re
+import shutil
 import threading
 import subprocess
 import webbrowser
@@ -49,6 +50,27 @@ def _setup_entry_context_menu(entry_widget):
 
     inner.bind("<Button-3>", _show_menu)
 
+
+
+def _detect_google_drive_root():
+    """Tự động phát hiện thư mục gốc của Google Drive for Desktop trên Windows (ví dụ G:\\My Drive)."""
+    candidates = []
+    # Ưu tiên ổ G: trước (mặc định của Google Drive for Desktop), sau đó quét các ổ khác
+    drive_letters = ["G"] + [chr(c) for c in range(ord("D"), ord("Z") + 1) if chr(c) != "G"]
+    for letter in drive_letters:
+        root = f"{letter}:\\"
+        if not os.path.exists(root):
+            continue
+        for sub in ("My Drive", "Drive của tôi"):
+            p = os.path.join(root, sub)
+            if os.path.isdir(p):
+                return p
+    user_home = os.path.expanduser("~")
+    for sub in ("Google Drive", "My Drive", "Drive của tôi"):
+        p = os.path.join(user_home, sub)
+        if os.path.isdir(p):
+            candidates.append(p)
+    return candidates[0] if candidates else ""
 
 
 class AppWindow(ctk.CTk):
@@ -176,6 +198,17 @@ class AppWindow(ctk.CTk):
             height=34
         )
         btn_files.pack(side="left", padx=6)
+
+        btn_gdrive_in = ctk.CTkButton(
+            btn_row,
+            text="☁️ Lấy từ Drive",
+            command=self._select_from_gdrive,
+            fg_color="#0f766e",
+            hover_color="#0d9488",
+            width=135,
+            height=34
+        )
+        btn_gdrive_in.pack(side="left", padx=6)
 
         # Detected Videos Info
         self.info_video_label = ctk.CTkLabel(
@@ -740,16 +773,52 @@ class AppWindow(ctk.CTk):
             height=34
         ).pack(side="left", padx=6)
 
-        # Shared Output Folder Picker (hiển thị gọn bên dưới workspace Edit / Tạo Video AI)
+        # Shared Output Folder Picker + Google Drive Auto-Sync (hiển thị gọn bên dưới workspace Edit / Tạo Video AI)
         self.out_frame = ctk.CTkFrame(left_col, fg_color="#282f3d", corner_radius=8)
         self.out_frame.grid(row=1, column=0, sticky="ew", padx=12, pady=(4, 12))
         self.out_frame.grid_columnconfigure(1, weight=1)
 
-        ctk.CTkLabel(self.out_frame, text="Nơi lưu video:", font=ctk.CTkFont(weight="bold")).grid(row=0, column=0, padx=10, pady=8)
+        ctk.CTkLabel(self.out_frame, text="Nơi lưu video:", font=ctk.CTkFont(weight="bold")).grid(row=0, column=0, padx=10, pady=(8, 4), sticky="w")
         self.out_entry = ctk.CTkEntry(self.out_frame, font=("Segoe UI", 13), placeholder_text="Mặc định: Tự tạo folder 'output' trong thư mục nguồn")
-        self.out_entry.grid(row=0, column=1, sticky="ew", padx=6, pady=8)
+        self.out_entry.grid(row=0, column=1, sticky="ew", padx=6, pady=(8, 4))
         _setup_entry_context_menu(self.out_entry)
-        ctk.CTkButton(self.out_frame, text="Duyệt...", width=80, command=self._select_output_dir).grid(row=0, column=2, padx=10, pady=8)
+        ctk.CTkButton(self.out_frame, text="Duyệt...", width=80, command=self._select_output_dir).grid(row=0, column=2, padx=10, pady=(8, 4))
+
+        # Google Drive Auto-Sync Row
+        self.sw_gdrive_sync = ctk.CTkSwitch(
+            self.out_frame,
+            text="☁️ Tự động gửi video thành phẩm sang Google Drive (đồng bộ qua điện thoại)",
+            command=self._on_toggle_gdrive_sync,
+            progress_color="#10b981",
+            font=ctk.CTkFont(size=12, weight="bold")
+        )
+        if self.settings.get("gdrive_sync_enabled", False):
+            self.sw_gdrive_sync.select()
+        self.sw_gdrive_sync.grid(row=1, column=0, columnspan=3, sticky="w", padx=10, pady=(4, 4))
+
+        ctk.CTkLabel(self.out_frame, text="Thư mục Drive:", text_color="#94a3b8").grid(row=2, column=0, padx=10, pady=(2, 8), sticky="w")
+        detected_drive = _detect_google_drive_root()
+        gdrive_placeholder = (
+            f"Ví dụ: {os.path.join(detected_drive, 'TikTok_Da_Edit')}"
+            if detected_drive
+            else "Chọn thư mục trong ổ Google Drive (ví dụ: G:\\My Drive\\TikTok_Da_Edit)"
+        )
+        self.gdrive_dir_entry = ctk.CTkEntry(self.out_frame, font=("Segoe UI", 13), placeholder_text=gdrive_placeholder)
+        saved_gdrive_dir = str(self.settings.get("gdrive_sync_dir", "") or "").strip()
+        if saved_gdrive_dir:
+            self.gdrive_dir_entry.insert(0, saved_gdrive_dir)
+        elif detected_drive:
+            self.gdrive_dir_entry.insert(0, os.path.join(detected_drive, "TikTok_Da_Edit"))
+        self.gdrive_dir_entry.grid(row=2, column=1, sticky="ew", padx=6, pady=(2, 8))
+        _setup_entry_context_menu(self.gdrive_dir_entry)
+        ctk.CTkButton(
+            self.out_frame,
+            text="Chọn...",
+            width=80,
+            fg_color="#0f766e",
+            hover_color="#0d9488",
+            command=self._select_gdrive_sync_dir
+        ).grid(row=2, column=2, padx=10, pady=(2, 8))
 
         # RIGHT COLUMN: Progress & Console Log
         right_col = ctk.CTkFrame(main_frame, fg_color="#1e222b", corner_radius=12)
@@ -930,7 +999,14 @@ class AppWindow(ctk.CTk):
 
             self.input_videos = sorted(list(set(valid_videos)), key=_natural_sort_key)
             first_dir = os.path.dirname(self.input_videos[0])
-            self.current_output_dir = os.path.join(first_dir, "output")
+            drive_root = _detect_google_drive_root()
+            if drive_root and os.path.abspath(first_dir).lower().startswith(os.path.abspath(drive_root).lower()):
+                # Video nguồn nằm trên ổ ảo Google Drive -> render & lưu file tạm trên ổ cứng local để FFmpeg chạy nhanh & không lỗi khóa file
+                app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                self.current_output_dir = os.path.join(app_root, "output")
+                self._log("☁️ Phát hiện video nguồn từ Google Drive -> tự động dùng thư mục render nội bộ để tránh lỗi file tạm trên Drive.")
+            else:
+                self.current_output_dir = os.path.join(first_dir, "output")
             self.out_entry.delete(0, "end")
             self.out_entry.insert(0, self.current_output_dir)
 
@@ -1143,6 +1219,17 @@ class AppWindow(ctk.CTk):
         ai_fps = 60 if "60" in self.combo_ai_fps.get() else 30
 
         ai_settings = dict(self.settings)
+        gdrive_enabled = bool(self.sw_gdrive_sync.get())
+        gdrive_dir = self.gdrive_dir_entry.get().strip()
+        if gdrive_enabled and not gdrive_dir:
+            messagebox.showwarning(
+                "Thiếu thư mục Google Drive",
+                "Bạn đang bật tự động gửi sang Google Drive nhưng chưa chọn thư mục Drive đích.\n"
+                "Vui lòng bấm 'Chọn...' ở dòng 'Thư mục Drive' hoặc tắt công tắc này.",
+                parent=self
+            )
+            return
+
         ai_settings.update({
             "gemini_api_key": self.entry_gemini_key.get().strip(),
             "gemini_model": self.combo_gemini_model.get().strip(),
@@ -1155,6 +1242,8 @@ class AppWindow(ctk.CTk):
             "ai_fps": ai_fps,
             "ai_bgm": bool(self.sw_ai_bgm.get()),
             "ai_sfx": bool(self.sw_ai_sfx.get()),
+            "gdrive_sync_enabled": gdrive_enabled,
+            "gdrive_sync_dir": gdrive_dir,
         })
         self.settings = dict(ai_settings)
         save_settings(ai_settings)
@@ -1180,7 +1269,8 @@ class AppWindow(ctk.CTk):
             )
             result_video = gen.generate_video(image_paths, script_text, output_dir)
             self.last_rendered_video = result_video
-            self.after(0, self._on_finish_success, result_video)
+            gdrive_copy = self._sync_result_to_gdrive(result_video, settings)
+            self.after(0, self._on_finish_success, result_video, gdrive_copy)
         except Exception as e:
             self.after(0, self._on_finish_error, str(e))
 
@@ -1204,6 +1294,87 @@ class AppWindow(ctk.CTk):
             self.current_output_dir = folder
             self.out_entry.delete(0, "end")
             self.out_entry.insert(0, folder)
+
+    def _select_from_gdrive(self):
+        initial_dir = str(self.settings.get("gdrive_input_dir", "") or "").strip()
+        if not initial_dir or not os.path.isdir(initial_dir):
+            initial_dir = _detect_google_drive_root()
+        if not initial_dir:
+            messagebox.showinfo(
+                "Chưa thấy ổ Google Drive",
+                "Không tự động tìm thấy ổ Google Drive (ví dụ: G:\\My Drive).\n"
+                "Hãy đảm bảo Google Drive for Desktop đang chạy, hoặc bạn vẫn có thể tự duyệt tới thư mục Drive trong cửa sổ tiếp theo.",
+                parent=self
+            )
+        files = filedialog.askopenfilenames(
+            title="Chọn video trực tiếp từ Google Drive",
+            initialdir=initial_dir if initial_dir and os.path.isdir(initial_dir) else None,
+            filetypes=[("Video Files", "*.mp4 *.mov *.mkv *.avi *.webm"), ("All Files", "*.*")],
+            parent=self
+        )
+        if files:
+            chosen_dir = os.path.dirname(files[0])
+            self.settings["gdrive_input_dir"] = chosen_dir
+            save_settings(self.settings)
+            self._handle_input_paths(list(files))
+
+    def _on_toggle_gdrive_sync(self):
+        enabled = bool(self.sw_gdrive_sync.get())
+        gdrive_dir = self.gdrive_dir_entry.get().strip()
+        if enabled and not gdrive_dir:
+            detected = _detect_google_drive_root()
+            if detected:
+                gdrive_dir = os.path.join(detected, "TikTok_Da_Edit")
+                self.gdrive_dir_entry.delete(0, "end")
+                self.gdrive_dir_entry.insert(0, gdrive_dir)
+        self.settings["gdrive_sync_enabled"] = enabled
+        self.settings["gdrive_sync_dir"] = gdrive_dir
+        save_settings(self.settings)
+        if enabled:
+            self._log(f"☁️ Đã BẬT tự động gửi video thành phẩm sang Google Drive: {gdrive_dir or '(chưa chọn thư mục)'}")
+        else:
+            self._log("☁️ Đã TẮT tự động gửi video sang Google Drive.")
+
+    def _select_gdrive_sync_dir(self):
+        cur = self.gdrive_dir_entry.get().strip()
+        initial_dir = cur if cur and os.path.isdir(cur) else _detect_google_drive_root()
+        folder = filedialog.askdirectory(
+            title="Chọn thư mục trên Google Drive để nhận video sau khi edit",
+            initialdir=initial_dir if initial_dir and os.path.isdir(initial_dir) else None,
+            parent=self
+        )
+        if folder:
+            self.gdrive_dir_entry.delete(0, "end")
+            self.gdrive_dir_entry.insert(0, folder)
+            self.sw_gdrive_sync.select()
+            self.settings["gdrive_sync_enabled"] = True
+            self.settings["gdrive_sync_dir"] = folder
+            save_settings(self.settings)
+            self._log(f"☁️ Đã đặt thư mục Google Drive đích: {folder}")
+
+    def _sync_result_to_gdrive(self, result_video, settings):
+        """Copy duy nhất file video thành phẩm sang thư mục Google Drive for Desktop để đồng bộ ngầm lên điện thoại."""
+        if not settings.get("gdrive_sync_enabled", False):
+            return None
+        gdrive_dir = str(settings.get("gdrive_sync_dir", "") or "").strip()
+        if not gdrive_dir or not result_video or not os.path.isfile(result_video):
+            return None
+        try:
+            src_dir = os.path.abspath(os.path.dirname(result_video))
+            dst_dir = os.path.abspath(gdrive_dir)
+            if src_dir.lower() == dst_dir.lower():
+                self.after(0, self._log, f"☁️ Video đã nằm sẵn trong thư mục Google Drive: {result_video}")
+                return result_video
+
+            os.makedirs(dst_dir, exist_ok=True)
+            dst_path = os.path.join(dst_dir, os.path.basename(result_video))
+            self.after(0, self._log, f"☁️ Đang gửi video thành phẩm sang Google Drive: {dst_dir} ...")
+            shutil.copy2(result_video, dst_path)
+            self.after(0, self._log, f"☁️ Đã gửi thành công lên Google Drive: {dst_path} (Drive đang tự đồng bộ qua điện thoại)")
+            return dst_path
+        except Exception as e:
+            self.after(0, self._log, f"⚠️ Không thể copy sang Google Drive ({e}). Video gốc vẫn an toàn trên máy.")
+            return None
 
     def _log(self, msg):
         self.log_box.insert("end", f"{msg}\n")
@@ -1342,6 +1513,17 @@ class AppWindow(ctk.CTk):
         er_choice = self.combo_edit_ai_rate.get()
         edit_ai_rate = "+20%" if "+20" in er_choice else ("+0%" if "+0" in er_choice else "+12%")
 
+        gdrive_enabled = bool(self.sw_gdrive_sync.get())
+        gdrive_dir = self.gdrive_dir_entry.get().strip()
+        if gdrive_enabled and not gdrive_dir:
+            messagebox.showwarning(
+                "Thiếu thư mục Google Drive",
+                "Bạn đang bật tự động gửi sang Google Drive nhưng chưa chọn thư mục Drive đích.\n"
+                "Vui lòng bấm 'Chọn...' ở dòng 'Thư mục Drive' hoặc tắt công tắc này.",
+                parent=self
+            )
+            return
+
         current_settings = dict(self.settings)
         current_settings.update({
             "gemini_api_key": self.entry_gemini_key.get().strip(),
@@ -1381,7 +1563,9 @@ class AppWindow(ctk.CTk):
             "video_encoder": self.settings.get("video_encoder", "auto"),
             "hw_decode": self.settings.get("hw_decode", True),
             "cpu_preset": self.settings.get("cpu_preset", "veryfast"),
-            "whisper_device": self.settings.get("whisper_device", "auto")
+            "whisper_device": self.settings.get("whisper_device", "auto"),
+            "gdrive_sync_enabled": gdrive_enabled,
+            "gdrive_sync_dir": gdrive_dir
         })
         self.settings = dict(current_settings)
         save_settings(current_settings)
@@ -1424,7 +1608,8 @@ class AppWindow(ctk.CTk):
             )
             result_video = engine.process_project(input_videos, output_dir)
             self.last_rendered_video = result_video
-            self.after(0, self._on_finish_success, result_video)
+            gdrive_copy = self._sync_result_to_gdrive(result_video, settings)
+            self.after(0, self._on_finish_success, result_video, gdrive_copy)
         except Exception as e:
             self.after(0, self._on_finish_error, str(e))
 
@@ -1432,13 +1617,16 @@ class AppWindow(ctk.CTk):
         self.prog_bar.set(pct)
         self.prog_label.configure(text=f"Tiến độ: {int(pct * 100)}%")
 
-    def _on_finish_success(self, result_video):
+    def _on_finish_success(self, result_video, gdrive_copy=None):
         self.is_processing = False
         self._refresh_action_button()
         self.btn_open_folder.configure(state="normal")
         self.btn_play_video.configure(state="normal")
         self._log(f"✅ Hoàn thành xuất sắc: {os.path.basename(result_video)}")
-        messagebox.showinfo("Hoàn Tất", f"Video của bạn đã được xử lý và xuất xong thành công!\n\nĐường dẫn: {result_video}")
+        info_msg = f"Video của bạn đã được xử lý và xuất xong thành công!\n\nBản trên máy: {result_video}"
+        if gdrive_copy and os.path.abspath(gdrive_copy).lower() != os.path.abspath(result_video).lower():
+            info_msg += f"\n\n☁️ Bản Google Drive: {gdrive_copy}\n(Google Drive đang tự đồng bộ lên điện thoại của bạn)"
+        messagebox.showinfo("Hoàn Tất", info_msg)
 
     def _on_finish_error(self, err_msg):
         self.is_processing = False
